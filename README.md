@@ -206,10 +206,8 @@ $generate-outfits Create modeled outfit ideas from my wardrobe.
 
 Open the repo in Codex and run either prompt. The skills live in [`.agents/skills`](.agents/skills) and write to `data/` the same way the app does.
 
-## Credits
-
-Wardrobe started from [tandpfun/wardrobe](https://github.com/tandpfun/wardrobe) by [Thijs Simonian](https://thijs.net), which introduced the detect, cut out, and model pipeline and the gallery design. See [the original post](https://x.com/cdngdev/status/2076812846793650485). This repo keeps that idea and adds Vercel hosting, phone imports, multi-angle pieces, the 360 spin, and outfits.
-
 ## License
 
 [MIT](LICENSE)
+
+WarDrip was inspired by [Thijs Simonian’s Wardrobe](https://github.com/tandpfun/wardrobe).
