@@ -25,7 +25,7 @@ const readDataUrl = (file) => new Promise((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 
-export async function fileToDataUrl(file, { maxEdge, passthroughBytes } = UPLOAD_LIMITS.single) {
+async function fileToDataUrl(file, { maxEdge, passthroughBytes }) {
   const bitmap = await createImageBitmap(file).catch(() => null);
   if (!bitmap) return readDataUrl(file);
   const longEdge = Math.max(bitmap.width, bitmap.height);

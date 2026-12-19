@@ -13,7 +13,7 @@ A personal wardrobe gallery. Photograph a garment, check its suggested name and 
 
 ## What it does
 
-- **Identify a piece.** Upload up to four views of the same garment, including a label. WarDrip reads the brand, suggests a category and can search the web for a matching product page.
+- **Identify a piece.** Upload up to four views of the same garment, including a label. WarDrip looks for the brand, suggests a category and searches the web for a matching product page.
 - **Save automatically.** Edit the name and category in your wardrobe. WarDrip keeps colors and detail tags searchable in the background.
 - **Try it on.** Drag or use the arrow keys to rotate the model. Each spin uses a reference photo for proportions and a generic face.
 - **Build looks.** Pair pieces from your wardrobe or see a garment with the other pieces from a saved outfit.
@@ -59,7 +59,7 @@ Generation continues on the server after you close the tab. If the image model b
 
 ## Finding a product name
 
-The default vision model, Astra, checks the photos together. It reads labels, logos and badges separately from the garment type. When there are identifying details, it can search the web for a matching product page. WarDrip uses the most specific name the evidence supports.
+On import, the default vision model, Astra, checks the photos together. It looks for labels, logos and badges and automatically searches the web for a matching product page. WarDrip uses the most specific name the evidence supports.
 
 | Evidence | Suggested name |
 | --- | --- |
@@ -67,9 +67,9 @@ The default vision model, Astra, checks the photos together. It reads labels, lo
 | A clear label or logo identifies the maker, but several styles look alike | Brand and garment type, such as **Stone Island Cargo Pants** |
 | Only the garment type and color are clear | A description, such as **Black Cargo Pants** |
 
-A badge alone rarely identifies the exact style. For the best match, include a sharp photo of the inside label with its article number. Check the linked source before approving a specific model.
+A badge alone rarely identifies the exact style. For the best match, include a sharp photo of the inside label with its article number when you import the piece.
 
-**Already saved a piece?** Open it while signed in and expand **Find product name**. Enter a brand, store or style code if known, or add a label photo. **Search for product** searches the web using the generated cutout and any photo you attach. Check the candidate page before choosing **Use name and link**, then **Save**. The product link is visible to visitors. Each lookup uses one AI request. Renaming keeps the cutout, spin, colors and tags intact.
+**Already saved a piece?** Open it while signed in and select **Find product** beside **Name**. WarDrip searches again using the cutout and saved details. Check the source before choosing **Use name and link**, then **Save**. The product link is visible to visitors. Renaming keeps the cutout, spin, colors and tags intact.
 
 ## Search and editing
 
