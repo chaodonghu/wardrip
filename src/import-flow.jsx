@@ -171,10 +171,24 @@ export function WardrobeImportFlow({ setup, onGarmentApproved }) {
   const refresh = useCallback(async (id) => {
     try {
       const next = await api(`${API}/${id}`);
+      if (next.status === "complete" && next.item) {
+        onGarmentApproved?.(next.item);
+        setJobs((current) => current.filter((job) => job.id !== id));
+        setDrafts((current) => {
+          const remaining = { ...current };
+          delete remaining[id];
+          return remaining;
+        });
+        return;
+      }
       setJobs((current) => current.map((job) => job.id === id ? next : job));
       setDrafts((current) => current[id] ? current : { ...current, [id]: defaultDraft(next) });
     } catch (requestError) { setError(requestError.message); }
-  }, []);
+  }, [onGarmentApproved]);
+
+  useEffect(() => {
+    if (!jobs.length && !uploading && !pendingBatch && !notice && !error && setup.ready) setOpen(false);
+  }, [jobs.length, uploading, pendingBatch, notice, error, setup.ready]);
 
   useEffect(() => {
     if (!jobs.some((job) => job.stages?.crop?.status === "approved" && ["processing", "pending", "queued"].includes(job.stages?.garment?.status))) return undefined;
@@ -319,7 +333,7 @@ export function WardrobeImportFlow({ setup, onGarmentApproved }) {
                 <button className="import-button import-button--primary" type="button" disabled={pendingBatch.length > MAX_ANGLES} onClick={() => uploadImages(pendingBatch, "angles")}>One piece, several angles</button>
               </div>
             </>
-          ) : !jobs.length ? setupRequired ? <div className="import-drop-target import-setup-warning"><WarningCircle size={30} /><h2>Setup required</h2>{setup.setupMessage ? <p>{setup.setupMessage}</p> : <p>Add your OpenAI API key to <code>.env</code> and a PNG reference photo of yourself at <code>{setup.modelReference || "data/model-reference.png"}</code>, then restart the app.</p>}</div> : uploading ? <div className="import-progress is-indeterminate"><div className="import-progress__meta"><span>{uploadStatus.text}</span><span>{uploading} {uploading === 1 ? "photo" : "photos"}</span></div><div className="import-progress__track"><div className="import-progress__bar" /></div></div> : <div className="import-drop-target"><UploadSimple size={28} /><h2>{notice ? "Try another image" : "Choose or paste an image"}</h2><p>{notice?.detail || "We’ll suggest a name and category for each piece. You can review them before saving."}</p><button className="import-button import-button--primary" disabled={!setup.ready} onClick={() => { setNotice(null); inputRef.current?.click(); }}>Choose images</button></div> : (
+          ) : !jobs.length ? setupRequired ? <div className="import-drop-target import-setup-warning"><WarningCircle size={30} /><h2>Setup required</h2>{setup.setupMessage ? <p>{setup.setupMessage}</p> : <p>Add your OpenAI API key to <code>.env</code> and a PNG reference photo of yourself at <code>{setup.modelReference || "data/model-reference.png"}</code>, then restart the app.</p>}</div> : uploading ? <div className="import-progress is-indeterminate"><div className="import-progress__meta"><span>{uploadStatus.text}</span><span>{uploading} {uploading === 1 ? "photo" : "photos"}</span></div><div className="import-progress__track"><div className="import-progress__bar" /></div></div> : <div className="import-drop-target"><UploadSimple size={28} /><h2>{notice ? "Try another image" : "Choose or paste an image"}</h2><p>{notice?.detail || "Each piece saves automatically. You can edit or delete it in your wardrobe."}</p><button className="import-button import-button--primary" disabled={!setup.ready} onClick={() => { setNotice(null); inputRef.current?.click(); }}>Choose images</button></div> : (
             <>
               <div className={`import-progress${activeStatus?.tone !== "processing" ? " is-reviewing" : progress < 100 ? " is-indeterminate" : ""}`}><div className="import-progress__meta"><span>{activeStatus?.text}</span><span>{jobs.length} {jobs.length === 1 ? "item" : "items"}</span></div>{activeStatus?.tone === "processing" && <div className="import-progress__track"><div className="import-progress__bar" style={{ "--import-progress": `${progress}%` }} /></div>}</div>
               {reviewJob && reviewStage ? <ReviewEditor job={reviewJob} stage={reviewStage} draft={drafts[reviewJob.id] || defaultDraft(reviewJob)} setDraft={(draft) => setDrafts((current) => ({ ...current, [reviewJob.id]: draft }))} regenPrompt={regenerationPrompts[`${reviewJob.id}:${reviewStage}`] || ""} setRegenPrompt={(prompt) => setRegenerationPrompts((current) => ({ ...current, [`${reviewJob.id}:${reviewStage}`]: prompt }))} busy={busyId === reviewJob.id} onAction={(action, prompt) => perform(reviewJob, reviewStage, action, prompt)} /> : reviewJob && hasCleanupFailure(reviewJob) ? <CleanupEditor job={reviewJob} tolerance={cleanupTolerances[reviewJob.id] ?? reviewJob.stages.garment.cleanupTolerance ?? 46} setTolerance={(tolerance) => setCleanupTolerances((current) => ({ ...current, [reviewJob.id]: tolerance }))} busy={busyId === reviewJob.id} onPreview={(tolerance) => performCleanup(reviewJob, "preview", tolerance)} onAccept={() => performCleanup(reviewJob, "accept")} /> : null}

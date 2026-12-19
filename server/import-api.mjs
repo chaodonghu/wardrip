@@ -813,7 +813,7 @@ export function createImportApi({ storage, setting, background, googleKeys }) {
       await storage.writeBytes(jobKey(id, cropFile), await cropDetectedItem(primary, metadata.boundingBox), "image/png");
       const now = new Date().toISOString();
       const cropStage = { ...stageState(), status: "approved", decision: "approved", assetUrl: `${ASSET_ROOT}/${id}/${cropFile}`, updatedAt: now };
-      const job = { id, status: "active", metadata, productUrl: item.productUrl, stages: { crop: cropStage, garment: { ...stageState(), status: "queued" } }, createdAt: now, updatedAt: now, internal: { originalFile: sourceFiles[0], sources: sourceFiles.map((file) => ({ file })), cropFile, originalMime: "image/png" } };
+      const job = { id, status: "active", metadata, productUrl: item.productUrl, stages: { crop: cropStage, garment: { ...stageState(), status: "queued" } }, createdAt: now, updatedAt: now, internal: { autoSave: true, originalFile: sourceFiles[0], sources: sourceFiles.map((file) => ({ file })), cropFile, originalMime: "image/png" } };
       job.originalAssetUrl = `${ASSET_ROOT}/${id}/${sourceFiles[0]}`;
       job.sourceAssetUrls = sourceFiles.map((file) => `${ASSET_ROOT}/${id}/${file}`);
       await saveJob(job);
@@ -891,7 +891,8 @@ export function createImportApi({ storage, setting, background, googleKeys }) {
         fresh.stages[stageName].cleanupDiagnostics = null;
         if (chromaKeyUsed) fresh.stages[stageName].chromaKey = chromaKeyUsed;
         fresh.stages[stageName].updatedAt = new Date().toISOString();
-        await saveJob(fresh);
+        if (fresh.internal?.autoSave) await finishJob(fresh);
+        else await saveJob(fresh);
       } catch (error) {
         const fresh = await loadJob(current.id);
         if (!fresh?.stages?.[stageName]) return;
@@ -1166,8 +1167,13 @@ export function createImportApi({ storage, setting, background, googleKeys }) {
     const match = url.pathname.match(/^\/api\/import\/jobs\/([a-f0-9-]{36})(?:\/(.*))?$/i);
     if (!match) return json(404, { error: "Not found" });
     const job = await loadJob(match[1]);
-    if (!job) return json(404, { error: "Job not found" });
     const action = match[2] || "";
+    // A successful import removes its source files before the next poll.
+    if (!job && !action && request.method === "GET") {
+      const item = (await loadImported()).find((record) => record.id === `import-${match[1]}`);
+      if (item) return json(200, { id: match[1], status: "complete", item });
+    }
+    if (!job) return json(404, { error: "Job not found" });
     if (!action && request.method === "GET") return json(200, publicJob(job));
     if (!action && request.method === "DELETE") {
       await removeJob(job.id);
@@ -1306,8 +1312,8 @@ export function createImportApi({ storage, setting, background, googleKeys }) {
   async function finishJob(job) {
     try {
       const record = await persistImported(job);
-      await removeJob(job.id);
       if (!record.turnaround) await startFirstTurnaround(record.id).catch(() => {});
+      await removeJob(job.id);
       return true;
     } catch {
       job.status = "active";

@@ -278,7 +278,7 @@ test("product lookup is owner-only, counts once, and suggests a name without cha
 
 test("a multi-angle import reads every image and drops unsourced model names", async (t) => {
   const tasks = [];
-  const { request, login, storage } = await fixture(t, { OPENAI_API_KEY: "test" }, (task) => tasks.push(task));
+  const { request, login, storage } = await fixture(t, { OPENAI_API_KEY: "test", WARDROBE_DAILY_LIMIT: "2" }, (task) => tasks.push(task));
   await storage.writeBytes("models/example.png", Buffer.from("test model"));
   const cookie = cookiePair(await login());
   const urls = await Promise.all(["#141512", "#fafafa"].map(async (background) => {
@@ -306,9 +306,13 @@ test("a multi-angle import reads every image and drops unsourced model names", a
   const { jobs } = await res.json();
   assert.equal(tasks.length, 1);
   await Promise.all(tasks);
-  const generated = await storage.readJson("jobs/" + jobs[0].id + "/job.json");
-  assert.equal(generated.stages.garment.attempts, 1);
-  assert.equal(generated.stages.garment.status, "review", generated.stages.garment.error);
+  const completed = await (await request("/jobs/" + jobs[0].id, { cookie })).json();
+  assert.equal(completed.status, "complete");
+  assert.equal(completed.item.id, "import-" + jobs[0].id);
+  assert.equal(completed.item.turnaround.status, "failed");
+  assert.deepEqual(await storage.listJobIds(), []);
+  const wardrobe = await (await request("/wardrobe")).json();
+  assert.deepEqual(wardrobe.map((item) => item.name), ["Brand Cargo Pants"]);
   assert.equal(jobs[0].metadata.name, "Brand Cargo Pants");
   assert.equal(calls.length, 1);
   const inputs = calls[0].input[0].content.filter((part) => part.type === "input_image");
