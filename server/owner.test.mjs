@@ -236,8 +236,8 @@ test("a brand, a supported model and a plain description are independent per gar
 });
 
 test("product lookup is owner-only, counts once, and suggests a name without changing the piece", async (t) => {
-  const { request, storage, login } = await fixture(t, { OPENAI_API_KEY: "test", WARDROBE_DAILY_LIMIT: "2" });
-  const piece = { id: "import-" + jobId, name: "Cargo pants", part: "lowerbody" };
+  const { request, storage, login } = await fixture(t, { OPENAI_API_KEY: "test", WARDROBE_DAILY_LIMIT: "3" });
+  const piece = { id: "import-" + jobId, name: "Cargo pants", part: "lowerbody", color: "#141512", tags: ["compass badge"] };
   const image = await sharp({ create: { width: 16, height: 16, channels: 3, background: "#141512" } }).png().toBuffer();
   await storage.writeJson("library/library.json", [piece]);
   await storage.writeBytes("library/" + piece.id + "-garment.png", image);
@@ -256,18 +256,23 @@ test("product lookup is owner-only, counts once, and suggests a name without cha
   const method = "POST";
   assert.equal((await request(route, { method })).status, 401);
   const cookie = cookiePair(await login());
-  const lookup = (data = {}) => request(route, { method, cookie, data });
+  const lookup = (data) => request(route, { method, cookie, data });
   assert.equal((await lookup({ imageDataUrl: "broken" })).status, 400);
   assert.equal(calls.length, 0);
-  assert.deepEqual(await (await lookup({ hint: "HAVEN" })).json(), { name: "Brand Cargo 42", productUrl: url });
+  // The editor sends just the piece ID. The server supplies the cutout and saved details.
+  assert.deepEqual(await (await lookup()).json(), { name: "Brand Cargo 42", productUrl: url });
   assert.equal(calls[0].tool_choice, "required");
-  assert.match(calls[0].input[0].content[0].text, /HAVEN/);
+  assert.equal(calls[0].tools[0].type, "web_search");
+  const [prompt, ...images] = calls[0].input[0].content;
+  assert.deepEqual(images.map((part) => part.image_url), ["data:image/png;base64," + image.toString("base64")]);
+  for (const detail of [piece.name, piece.part, piece.color, ...piece.tags]) assert.ok(prompt.text.includes(detail));
+  assert.deepEqual(await (await lookup({ hint: "HAVEN" })).json(), { name: "Brand Cargo 42", productUrl: url });
+  assert.match(calls[1].input[0].content[0].text, /HAVEN/);
   const label = { imageDataUrl: "data:image/png;base64," + image.toString("base64") };
   assert.deepEqual(await (await lookup(label)).json(), { name: "Brand Cargo 42", productUrl: url });
-  assert.equal(calls[1].input[0].content.filter((part) => part.type === "input_image").length, 2);
-  assert.equal(calls[1].tools[0].type, "web_search");
+  assert.equal(calls[2].input[0].content.filter((part) => part.type === "input_image").length, 2);
   assert.equal((await lookup()).status, 429);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   assert.deepEqual(await storage.readJson("library/library.json"), [piece]);
   const patch = (productUrl) => request("/wardrobe/" + piece.id, { method: "PATCH", cookie, data: { productUrl } });
   assert.equal((await patch("javascript:alert(1)")).status, 400);

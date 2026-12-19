@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, MagnifyingGlass, SpinnerGap, Trash, X } from "@phosphor-icons/react";
-import { fileToDataUrl, WardrobeImportFlow } from "./import-flow.jsx";
+import { ArrowUpRight, Check, MagnifyingGlass, SpinnerGap, Trash, X } from "@phosphor-icons/react";
+import { WardrobeImportFlow } from "./import-flow.jsx";
 import { OwnerAccess, ownerApi, ownerRequest, useOwnerSession } from "./owner.jsx";
 import { OptimizedImage } from "./OptimizedImage.jsx";
 import { OutfitBuilder, OutfitGallery, OutfitViewer, PieceLooks, outfitPieces } from "./outfits.jsx";
@@ -97,23 +97,18 @@ function GalleryItem({ item, selected, onOpen }) {
   );
 }
 
-function ProductLookup({ id, onPick }) {
-  const photo = useRef(null);
-  const hint = useRef(null);
+function ItemEditor({ id, draft, setDraft }) {
+  const lookupButton = useRef(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
 
   const identify = async () => {
-    const file = photo.current.files[0];
     setBusy(true);
     setResult(null);
     setError("");
     try {
-      const imageDataUrl = file ? await fileToDataUrl(file) : undefined;
-      const suggestion = await ownerApi(`/api/import/wardrobe/${id}/identify`, {
-        method: "POST", body: JSON.stringify({ imageDataUrl, hint: hint.current.value }),
-      });
+      const suggestion = await ownerApi(`/api/import/wardrobe/${id}/identify`, { method: "POST" });
       setResult(suggestion);
     } catch (err) {
       setError(err.message);
@@ -122,44 +117,52 @@ function ProductLookup({ id, onPick }) {
     }
   };
 
-  return (
-    <details className="product-lookup">
-      <summary>Find product name</summary>
-      <p>Add a clue or label photo to narrow the search.</p>
-      <input type="text" ref={hint} maxLength={160} placeholder="Brand, store or style code" aria-label="Brand, store or style code" disabled={busy}
-        onChange={() => setResult(null)} />
-      <input type="file" accept="image/*" aria-label="Optional product or label photo" ref={photo} disabled={busy}
-        onChange={() => { setResult(null); setError(""); }} />
-      <button className="secondary-button" type="button" onClick={identify} disabled={busy}>
-        {busy ? "Looking up…" : "Search for product"}
-      </button>
-      <span>1 AI request</span>
-      {error && <p role="alert">{error}</p>}
-      {result && (
-        <div role="status">
-          <p>{result.productUrl ? "Possible product match" : "No exact match. Suggested name"}<br /><strong>{result.name}</strong></p>
-          {result.productUrl && <a href={result.productUrl} target="_blank" rel="noreferrer">Check source</a>}
-          <button type="button" className="secondary-button" onClick={(event) => {
-            event.currentTarget.closest("details").open = false;
-            onPick(result);
-          }}>{result.productUrl ? "Use name and link" : "Use name"}</button>
-        </div>
-      )}
-    </details>
+  const dismiss = () => {
+    setResult(null);
+    lookupButton.current?.focus();
+  };
+  const apply = () => {
+    setDraft((current) => ({ ...current, name: result.name, productUrl: result.productUrl || current.productUrl }));
+    dismiss();
+  };
+  const hasSuggestion = result && (
+    result.name !== draft.name.trim() || (result.productUrl && result.productUrl !== draft.productUrl)
   );
-}
 
-function ItemEditor({ draft, setDraft }) {
   return (
     <div className="item-editor">
-      <label className="field">
-        <span>Name</span>
+      <div className="field">
+        <div className="name-heading">
+          <label htmlFor="piece-name">Name</label>
+          <button type="button" className="product-lookup" ref={lookupButton} onClick={identify} disabled={busy} aria-live="polite">
+            {busy ? <SpinnerGap size={15} className="import-spinner" aria-hidden="true" /> : <MagnifyingGlass size={15} aria-hidden="true" />}
+            {busy ? "Searching…" : "Find product"}
+          </button>
+        </div>
         <input
+          id="piece-name"
           value={draft.name}
           onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
           placeholder={TYPE_MAP[draft.part]?.singular || "Wardrobe item"}
         />
-      </label>
+        {error && <div className="lookup-error" role="alert">{error}</div>}
+        {result && (
+          <div className="lookup-result">
+            <div role="status">
+              {hasSuggestion ? (
+                <>{result.productUrl ? "Possible match" : "Suggested name"}<strong>{result.name}</strong></>
+              ) : result.productUrl ? "Already linked" : "No exact match found"}
+            </div>
+            <button className="lookup-dismiss" type="button" onClick={dismiss} aria-label="Dismiss result">
+              <X size={15} aria-hidden="true" />
+            </button>
+            {hasSuggestion && <div className="product-actions">
+              {result.productUrl && <a href={result.productUrl} target="_blank" rel="noreferrer">Check source <ArrowUpRight size={13} aria-hidden="true" /></a>}
+              <button type="button" className="secondary-button" onClick={apply}>{result.productUrl ? "Use name and link" : "Use name"}</button>
+            </div>}
+          </div>
+        )}
+      </div>
 
       <label className="field">
         <span>Category</span>
@@ -270,20 +273,20 @@ function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGen
       <div className="viewer-details">
         <div className="item-summary">
           <OptimizedImage src={item.thumbnail || item.image} alt="" sizes="80px" breakpoints={[80, 160, 240]} priority />
-          {canEdit ? <ItemEditor draft={draft} setDraft={setDraft} /> : (
+          {canEdit ? <ItemEditor id={item.id} draft={draft} setDraft={setDraft} /> : (
             <div>
               <h2>{item.name || type}</h2>
               <p>{TYPE_MAP[item.part]?.label || "Uncategorized"}</p>
             </div>
           )}
+          {draft.productUrl && (
+            <div className="product-actions">
+              <a href={draft.productUrl} target="_blank" rel="noreferrer">View product <ArrowUpRight size={13} aria-hidden="true" /></a>
+              {canEdit && <button type="button" className="product-unlink" onClick={() => setDraft((current) => ({ ...current, productUrl: null }))}>Remove link</button>}
+            </div>
+          )}
         </div>
-
-        {draft.productUrl && <div>
-          <a href={draft.productUrl} target="_blank" rel="noreferrer">View product</a>
-          {canEdit && <button type="button" className="secondary-button" onClick={() => setDraft((current) => ({ ...current, productUrl: null }))}>Remove link</button>}
-        </div>}
         {canEdit && <>
-          <ProductLookup id={item.id} onPick={({ name, productUrl }) => setDraft((current) => ({ ...current, name, productUrl: productUrl || current.productUrl }))} />
           {closeBlocked && <p className="unsaved-notice" role="status">Save or cancel changes before closing.</p>}
           {saveError && <p className="unsaved-notice" role="alert">{saveError}</p>}
           {outfitCount > 0 && <p className="outfit-usage">In {outfitCount} {outfitCount === 1 ? "outfit" : "outfits"}. Deleting this piece deletes {outfitCount === 1 ? "it" : "them"} too.</p>}
