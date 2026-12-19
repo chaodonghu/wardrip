@@ -198,6 +198,7 @@ test("review and approval keep the classified colors and tags with a sourced pro
   assert.equal((await request(route + "/stages/garment/approve", { method: "POST", cookie })).status, 200);
   const [saved] = await (await request("/wardrobe")).json();
   assert.equal(saved.name, "Cargo 42");
+  assert.equal(saved.productUrl, productUrl);
   assert.deepEqual(saved.palette, ["#141512", "#b9a54f"]);
   assert.deepEqual(saved.tags, tags);
 });
@@ -251,8 +252,9 @@ test("product lookup is owner-only, counts once, and suggests a name without cha
   const lookup = (data = {}) => request(route, { method, cookie, data });
   assert.equal((await lookup({ imageDataUrl: "broken" })).status, 400);
   assert.equal(calls.length, 0);
-  assert.deepEqual(await (await lookup()).json(), { name: "Brand Cargo Pants", productUrl: null });
-  assert.equal(calls[0].tools, undefined);
+  assert.deepEqual(await (await lookup({ hint: "HAVEN" })).json(), { name: "Brand Cargo 42", productUrl: url });
+  assert.equal(calls[0].tool_choice, "required");
+  assert.match(calls[0].input[0].content[0].text, /HAVEN/);
   const label = { imageDataUrl: "data:image/png;base64," + image.toString("base64") };
   assert.deepEqual(await (await lookup(label)).json(), { name: "Brand Cargo 42", productUrl: url });
   assert.equal(calls[1].input[0].content.filter((part) => part.type === "input_image").length, 2);
@@ -260,6 +262,11 @@ test("product lookup is owner-only, counts once, and suggests a name without cha
   assert.equal((await lookup()).status, 429);
   assert.equal(calls.length, 2);
   assert.deepEqual(await storage.readJson("library/library.json"), [piece]);
+  const patch = (productUrl) => request("/wardrobe/" + piece.id, { method: "PATCH", cookie, data: { productUrl } });
+  assert.equal((await patch("javascript:alert(1)")).status, 400);
+  assert.equal((await (await patch(url)).json()).productUrl, url);
+  assert.equal((await (await request("/wardrobe")).json())[0].productUrl, url);
+  assert.equal((await (await patch(null)).json()).productUrl, null);
 });
 
 test("a multi-angle import reads every image and drops unsourced model names", async (t) => {

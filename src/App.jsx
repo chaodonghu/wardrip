@@ -99,6 +99,7 @@ function GalleryItem({ item, selected, onOpen }) {
 
 function ProductLookup({ id, onPick }) {
   const photo = useRef(null);
+  const hint = useRef(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
@@ -111,7 +112,7 @@ function ProductLookup({ id, onPick }) {
     try {
       const imageDataUrl = file ? await fileToDataUrl(file) : undefined;
       const suggestion = await ownerApi(`/api/import/wardrobe/${id}/identify`, {
-        method: "POST", body: JSON.stringify({ imageDataUrl }),
+        method: "POST", body: JSON.stringify({ imageDataUrl, hint: hint.current.value }),
       });
       setResult(suggestion);
     } catch (err) {
@@ -124,22 +125,24 @@ function ProductLookup({ id, onPick }) {
   return (
     <details className="product-lookup">
       <summary>Find product name</summary>
-      <p>A clear logo on the cutout can suggest a brand. Add an original photo or style label to look up the exact model.</p>
+      <p>Add a clue or label photo to narrow the search.</p>
+      <input type="text" ref={hint} maxLength={160} placeholder="Brand, store or style code" aria-label="Brand, store or style code" disabled={busy}
+        onChange={() => setResult(null)} />
       <input type="file" accept="image/*" aria-label="Optional product or label photo" ref={photo} disabled={busy}
         onChange={() => { setResult(null); setError(""); }} />
       <button className="secondary-button" type="button" onClick={identify} disabled={busy}>
-        {busy ? "Looking up…" : "Suggest name"}
+        {busy ? "Looking up…" : "Search for product"}
       </button>
       <span>1 AI request</span>
       {error && <p role="alert">{error}</p>}
       {result && (
         <div role="status">
-          <p>{result.productUrl ? "Possible product match" : "Suggested name"}<br /><strong>{result.name}</strong></p>
+          <p>{result.productUrl ? "Possible product match" : "No exact match. Suggested name"}<br /><strong>{result.name}</strong></p>
           {result.productUrl && <a href={result.productUrl} target="_blank" rel="noreferrer">Check source</a>}
           <button type="button" className="secondary-button" onClick={(event) => {
             event.currentTarget.closest("details").open = false;
-            onPick(result.name);
-          }}>Use name</button>
+            onPick(result);
+          }}>{result.productUrl ? "Use name and link" : "Use name"}</button>
         </div>
       )}
     </details>
@@ -171,7 +174,7 @@ function ItemEditor({ draft, setDraft }) {
 function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGenerateTurnaround, onCopyLink, onOpenPiece, onOpenOutfit, canEdit }) {
   const closeButtonRef = useRef(null);
   const shakeTimerRef = useRef(null);
-  const [draft, setDraft] = useState({ name: item.name || "", part: item.part });
+  const [draft, setDraft] = useState({ name: item.name || "", part: item.part, productUrl: item.productUrl || null });
   const [shaking, setShaking] = useState(false);
   const [closeBlocked, setCloseBlocked] = useState(false);
   const [lookId, setLookId] = useState(null);
@@ -182,7 +185,7 @@ function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGen
   const shown = looks.find(({ outfit }) => outfit.id === lookId) || null;
   const wornWith = Object.values(shown ? shown.pieces : outfitPieces(item.turnaround?.styledWith || {}, itemsById)).filter((piece) => piece.id !== item.id);
 
-  const isDirty = canEdit && (draft.name.trim() !== (item.name || "").trim() || draft.part !== item.part);
+  const isDirty = canEdit && (draft.name.trim() !== (item.name || "").trim() || draft.part !== item.part || draft.productUrl !== (item.productUrl || null));
 
   const nudgeUnsaved = useCallback(() => {
     setCloseBlocked(true);
@@ -230,8 +233,8 @@ function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGen
     setSaving(true);
     setSaveError("");
     try {
-      const saved = await onSave({ id: item.id, name: draft.name.trim(), part: draft.part });
-      setDraft((current) => current === draft ? { name: saved.name, part: saved.part } : current);
+      const saved = await onSave({ id: item.id, name: draft.name.trim(), part: draft.part, productUrl: draft.productUrl });
+      setDraft((current) => current === draft ? { name: saved.name, part: saved.part, productUrl: saved.productUrl || null } : current);
     } catch (error) {
       setSaveError(error.message);
     } finally {
@@ -275,8 +278,12 @@ function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGen
           )}
         </div>
 
+        {draft.productUrl && <div>
+          <a href={draft.productUrl} target="_blank" rel="noreferrer">View product</a>
+          {canEdit && <button type="button" className="secondary-button" onClick={() => setDraft((current) => ({ ...current, productUrl: null }))}>Remove link</button>}
+        </div>}
         {canEdit && <>
-          <ProductLookup id={item.id} onPick={(name) => setDraft((current) => ({ ...current, name }))} />
+          <ProductLookup id={item.id} onPick={({ name, productUrl }) => setDraft((current) => ({ ...current, name, productUrl: productUrl || current.productUrl }))} />
           {closeBlocked && <p className="unsaved-notice" role="status">Save or cancel changes before closing.</p>}
           {saveError && <p className="unsaved-notice" role="alert">{saveError}</p>}
           {outfitCount > 0 && <p className="outfit-usage">In {outfitCount} {outfitCount === 1 ? "outfit" : "outfits"}. Deleting this piece deletes {outfitCount === 1 ? "it" : "them"} too.</p>}
@@ -429,10 +436,10 @@ export function App() {
   }, [announce]);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
-  const saveItem = async ({ id, name, part }) => {
+  const saveItem = async ({ id, name, part, productUrl }) => {
     const response = await ownerRequest(`/api/import/wardrobe/${id}`, {
       method: "PATCH",
-      body: JSON.stringify({ name, part }),
+      body: JSON.stringify({ name, part, productUrl }),
     });
     const saved = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(saved.error || "The piece could not be saved.");
