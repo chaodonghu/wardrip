@@ -33,9 +33,12 @@ export function wardrobeImportApi(options = {}) {
   const setting = (name, fallback = "") => options.env?.[name] || process.env[name] || fallback;
 
   async function handler(req, res, next) {
-    // Google Identity Services recommends this policy for pages served over HTTP on localhost.
-    if (!req.socket.encrypted && /^localhost(?::\d+)?$/i.test(req.headers.host) && req.headers.accept?.includes("text/html")) {
-      res.setHeader("Referrer-Policy", "no-referrer-when-downgrade");
+    if (req.headers.accept?.includes("text/html")) {
+      res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+      // Google Identity Services recommends this policy for pages served over HTTP on localhost.
+      if (!req.socket.encrypted && /^localhost(?::\d+)?$/i.test(req.headers.host)) {
+        res.setHeader("Referrer-Policy", "no-referrer-when-downgrade");
+      }
     }
     if (!req.url.startsWith("/api/import/")) return next();
     try {

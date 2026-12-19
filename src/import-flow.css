@@ -375,16 +375,34 @@
   border-radius: 24px;
   box-shadow: var(--import-shadow);
 }
-/* Give Google a measurable width before showModal() without displaying a loading dialog. */
-.owner-dialog[aria-busy="true"]:not([open]) { display: block; visibility: hidden; }
 .owner-dialog::backdrop { background: rgba(35, 33, 28, .3); backdrop-filter: blur(8px); }
 .owner-dialog .import-icon-button { position: absolute; top: 12px; right: 12px; }
 .owner-dialog h2 { margin: 0; font-size: 25px; font-weight: 500; letter-spacing: -.035em; }
 .owner-dialog p { margin: 10px 0 22px; color: var(--muted); font-size: 14px; line-height: 1.45; }
+.owner-instructions { min-height: 2lh; }
+.owner-instructions button {
+  padding: 0;
+  border: 0;
+  color: var(--ink);
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
 .owner-sign-in:not([hidden]) {
   display: grid;
   grid-template: 40px / minmax(0, 1fr);
   place-items: center;
 }
-.owner-google-button { display: grid; justify-items: center; width: min(240px, 100%); }
+.owner-google-button { grid-area: 1 / 1; display: grid; justify-items: center; width: min(240px, 100%); }
+/* Reserve the final button position while Google's iframe settles. */
+.owner-google-button[inert] { opacity: 0; }
+.owner-dialog[aria-busy="true"] .owner-sign-in::before {
+  content: "";
+  grid-area: 1 / 1;
+  width: min(240px, 100%);
+  height: 40px;
+  border-radius: 999px;
+  background: var(--paper);
+}
 .gallery-account [role="alert"] { color: var(--accent); font-size: 13px; }
