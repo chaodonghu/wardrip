@@ -397,6 +397,14 @@ export function App() {
 
   useEffect(() => { writeViewToUrl({ type: activeType, query, piece: selectedId, outfit: selectedOutfitId }); }, [activeType, query, selectedId, selectedOutfitId]);
 
+  // Keep the shared link's server-rendered title while its selection loads.
+  const titlePending = (selectedId && loading) || (!selectedItem && selectedOutfitId && outfitsLoading);
+  const viewerName = selectedItem ? selectedItem.name || "Wardrobe piece"
+    : selectedOutfit ? selectedOutfit.name || "Outfit" : null;
+  useEffect(() => {
+    if (!titlePending) document.title = viewerName ? `${viewerName} · Drip` : "Drip";
+  }, [titlePending, viewerName]);
+
   // An outfit answers to its own name and to anything that finds one of its pieces. Newest first.
   const visibleOutfits = useMemo(() => outfits
     .map((outfit) => ({ outfit, pieces: outfitPieces(outfit.pieces, itemsById) }))
