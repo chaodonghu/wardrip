@@ -70,7 +70,7 @@ The default vision model, Astra, checks the photos together. It reads labels, lo
 
 A badge alone rarely identifies the exact style. For the best match, include a sharp photo of the inside label with its article number. Check the linked source before approving a specific model.
 
-**Already saved a piece?** Open it while signed in and expand **Find product name**. A clear mark on the generated cutout can suggest a brand. Add an original photo or label to enable web search for a specific model. Choose **Suggest name**, review the result, then choose **Use name** and **Save**. Each lookup uses one AI request. Renaming keeps the cutout, spin, colors and tags intact.
+**Already saved a piece?** Open it while signed in and expand **Find product name**. Enter a brand, store or style code if known, or add a label photo. **Search for product** searches the web using the generated cutout and any photo you attach. Check the candidate page before choosing **Use name and link**, then **Save**. The product link is visible to visitors. Each lookup uses one AI request. Renaming keeps the cutout, spin, colors and tags intact.
 
 ## Search and editing
 
