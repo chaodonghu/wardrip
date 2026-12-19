@@ -124,7 +124,7 @@ function ProductLookup({ id, onPick }) {
   return (
     <details className="product-lookup">
       <summary>Find product name</summary>
-      <p>Use the cutout for a description. Add a photo of the original item or its style label to search for a specific model.</p>
+      <p>A clear logo on the cutout can suggest a brand. Add an original photo or style label to look up the exact model.</p>
       <input type="file" accept="image/*" aria-label="Optional product or label photo" ref={photo} disabled={busy}
         onChange={() => { setResult(null); setError(""); }} />
       <button className="secondary-button" type="button" onClick={identify} disabled={busy}>
@@ -134,7 +134,7 @@ function ProductLookup({ id, onPick }) {
       {error && <p role="alert">{error}</p>}
       {result && (
         <div role="status">
-          <p>{result.productUrl ? "Possible match" : "Suggested description"}<br /><strong>{result.name}</strong></p>
+          <p>{result.productUrl ? "Possible product match" : "Suggested name"}<br /><strong>{result.name}</strong></p>
           {result.productUrl && <a href={result.productUrl} target="_blank" rel="noreferrer">Check source</a>}
           <button type="button" className="secondary-button" onClick={(event) => {
             event.currentTarget.closest("details").open = false;

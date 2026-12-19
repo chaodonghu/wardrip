@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { generateKeyPair, SignJWT } from "jose";
 import sharp from "sharp";
-import { createImportApi } from "./import-api.mjs";
+import { createImportApi, openAIAnalyze } from "./import-api.mjs";
 import { createOwnerAccess } from "./owner.mjs";
 import { createFsStorage } from "./storage-fs.mjs";
 
@@ -168,7 +168,7 @@ test("review and approval keep the classified colors and tags with a sourced pro
     return Response.json({
       output: [{ type: "web_search_call", action: { sources: [{ url: productUrl }] } }],
       output_text: JSON.stringify({ items: [{
-        name: "Black Cargo Pants", productName: "Brand Cargo 42", productUrl,
+        name: "Black Cargo Pants", brand: "Brand", garmentType: "Cargo Pants", productName: "Brand Cargo 42", productUrl,
         part: "lowerbody", color: "#141512", secondaryColor: "#B9A54F", tags,
         boundingBox: { x: 0, y: 0, width: 1000, height: 1000 },
       }] }),
@@ -202,6 +202,31 @@ test("review and approval keep the classified colors and tags with a sourced pro
   assert.deepEqual(saved.tags, tags);
 });
 
+test("a brand, a supported model and a plain description are independent per garment", async (t) => {
+  const url = "https://brand.test/styles/42";
+  const pants = { name: "Black Cargo Pants", brand: "Stone Island", garmentType: "Cargo Pants", productName: null, productUrl: null };
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    const { schema } = JSON.parse(init.body).text.format;
+    assert.ok(schema.properties.items.items.required.includes("brand"));
+    assert.ok(schema.properties.items.items.required.includes("garmentType"));
+    return Response.json({
+      output: [{ type: "web_search_call", action: { sources: [{ url }] } }],
+      output_text: JSON.stringify({ items: [
+        pants,
+        { ...pants, brand: null },
+        { ...pants, brand: "Brand", productName: "Cargo 42", productUrl: url },
+        { ...pants, brand: "Brand", productName: "Studio x BRAND Cargo 42", productUrl: url },
+      ] }),
+    });
+  });
+  const items = await openAIAnalyze({ key: "test", image: Buffer.from("mock"), mime: "image/png" });
+  assert.deepEqual(items.map((item) => item.name), [
+    "Stone Island Cargo Pants", "Black Cargo Pants", "Brand Cargo 42", "Studio x BRAND Cargo 42",
+  ]);
+  assert.equal(items[0].productUrl, undefined);
+  assert.equal(items[2].productUrl, url);
+});
+
 test("product lookup is owner-only, counts once, and suggests a name without changing the piece", async (t) => {
   const { request, storage, login } = await fixture(t, { OPENAI_API_KEY: "test", WARDROBE_DAILY_LIMIT: "2" });
   const piece = { id: "import-" + jobId, name: "Cargo pants", part: "lowerbody" };
@@ -214,7 +239,9 @@ test("product lookup is owner-only, counts once, and suggests a name without cha
     calls.push(JSON.parse(init.body));
     return Response.json({
       output: [{ type: "web_search_call", action: { sources: [{ url }] } }],
-      output_text: JSON.stringify({ items: [{ name: "Brand Cargo Pants", productName: "Brand Cargo 42", productUrl: url }] }),
+      output_text: JSON.stringify({ items: [{
+        name: "Black Cargo Pants", brand: "Brand", garmentType: "Cargo Pants", productName: "Brand Cargo 42", productUrl: url,
+      }] }),
     });
   });
   const route = "/wardrobe/" + piece.id + "/identify";
@@ -249,7 +276,8 @@ test("a multi-angle import reads every image and drops unsourced model names", a
     return Response.json({
       output: [{ type: "web_search_call", action: { sources: [{ url: "https://brand.test/unrelated" }] } }],
       output_text: JSON.stringify({ items: [{
-        name: "Brand Cargo Pants", productName: "Brand Cargo 42", productUrl: "https://brand.test/cargo-42",
+        name: "Black Cargo Pants", brand: "Brand", garmentType: "Cargo Pants",
+        productName: "Brand Cargo 42", productUrl: "https://brand.test/cargo-42",
         part: "lowerbody", boundingBox: { x: 0, y: 0, width: 1000, height: 1000 },
       }] }),
     });
