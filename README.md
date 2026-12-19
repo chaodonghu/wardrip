@@ -2,41 +2,36 @@
 
 # WarDrip
 
-A personal wardrobe gallery. Photograph a piece, get a clean cutout and a 360 spin of it on you. Then mix pieces into outfits and see the whole look.
+A personal wardrobe gallery. Photograph a garment, check its suggested name and see it on a model with your proportions. Combine saved pieces into outfits and spin each look through eight angles.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-191919?style=flat-square)](LICENSE)
 [![Node 22+](https://img.shields.io/badge/node-22%2B-191919?style=flat-square)](package.json)
 
 </div>
 
-![Drip gallery with twelve pieces, categories and search in a left rail](docs/screenshots/gallery.png)
-
-![Item viewer with the 360 spin, the looks the piece is part of and the pieces it is worn with](docs/screenshots/editor.png)
+![WarDrip gallery with search, categories, outfits and the sign-in icon in the left rail](docs/screenshots/gallery.png)
 
 ## What it does
 
-- Detects the garment in a photo, looks up the real product name with web search when the brand or design gives it away, and suggests category, colors, and details
-- Extracts a clean cutout on a transparent background
-- Takes several photos of one piece as angles of the same garment
-- Generates an eight view 360 spin of you wearing the piece, with a generic face in place of yours. Drag or use the arrow keys to turn it
-- Draws a different reference photo of you from a pool for every generation, so the look varies between pieces and regenerations
-- Dresses the rest of you from your own wardrobe in every spin, borrowing pairings from your saved outfits, and picks a different look each time you regenerate
-- Builds outfits from the pieces you own. Pick a top, jacket, bottom, accessory and shoes, and get one 360 spin of you wearing all of them
-- Searches the gallery by name, detail or category with typo tolerance, and keeps the search, category and open piece or outfit in the URL so a link opens the same view
-- Shows visitors a read-only gallery. Only the owner can view pending uploads, edit, import, build outfits, regenerate or delete.
-- Runs locally against a `data/` folder, or on Vercel with a private Blob store so you can import from your phone
+- **Identify a piece.** Upload up to four views of the same garment, including a label. WarDrip reads the brand, suggests a category and can search the web for a matching product page.
+- **Review the cutout.** Edit the name and category. WarDrip keeps colors and detail tags searchable in the background.
+- **Try it on.** Drag or use the arrow keys to rotate the model. Each spin uses a reference photo for proportions and a generic face.
+- **Build looks.** Pair pieces from your wardrobe or see a garment with the other pieces from a saved outfit.
+- **Share a view.** Copy a link to a piece, outfit or filtered gallery. Visitors can browse. Only the signed-in owner can import, edit, generate or delete.
+- **Run locally or on Vercel.** Local files live in `data/`. A hosted gallery uses a private Blob store so you can import from your phone.
 
 ## Quick start
+
+Use Node.js 22 or later.
 
 ```bash
 git clone https://github.com/chaodonghu/wardrip.git
 cd wardrip
 npm install
 cp .env.example .env
-npm run dev
 ```
 
-Add `OPENAI_API_KEY` to `.env` and put a few full-body photos of yourself in `data/models/`. A single photo at `data/model-reference.png` also works. Set up owner sign-in below, restart the app and open [localhost:5173](http://localhost:5173).
+Add `OPENAI_API_KEY` to `.env` and put a few full-body photos of yourself in `data/models/`. A single photo at `data/model-reference.png` also works. Set up [owner sign-in](#owner-sign-in), run `npm run dev` and open [localhost:5173](http://localhost:5173).
 
 Choose photos with an unobstructed torso. Bags and straps can appear in generated views. To retire a reference, move it from `data/models/` to `data/retired-models/` and check the fallback photo too. On Vercel, move the matching private blob outside `models/`. Publishing local data leaves older photos in Blob. Changes affect future spins, and you can choose **Regenerate** to refresh a saved one.
 
@@ -47,7 +42,7 @@ Choose photos with an unobstructed torso. Bags and straps can appear in generate
 3. Set `GOOGLE_CLIENT_ID` to the web client ID ending in `.apps.googleusercontent.com` and `WARDROBE_OWNER_EMAIL` to your exact Gmail or Google Workspace address. Set both in `.env` locally and in Vercel's production environment for the hosted app. The public client ID is the only Google credential the app needs. [Google setup guide](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)
 4. Select the profile icon at the bottom of the sidebar, or beside Search on a phone. The server verifies the Google token, checks the configured address and pins the Google account ID in private storage on first sign-in. Sessions last seven days. **Sign out** revokes the current browser session.
 
-If Chrome’s account chooser doesn’t open, select **Switch to pop-up sign-in**, then **Sign in with Google** again. Allow pop-ups for the gallery if your browser blocks the Google window.
+The dialog opens immediately while Google loads. Chrome can show its built-in account chooser. If it doesn’t open, select **Switch to pop-up sign-in**, then **Sign in with Google** again. Allow pop-ups for the gallery if your browser blocks the Google window.
 
 If Google shows `401: invalid_client` with “no registered origin”, open the Web application client that matches `GOOGLE_CLIENT_ID`. Check **Authorized JavaScript origins** against the address in the Wardrobe tab. For [local development](http://localhost:5173), save both `http://localhost` and `http://localhost:5173` as separate entries. If Vite uses a different port, add that origin too. [Google’s setup guide](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid) covers local origins and the referrer policy.
 
@@ -55,32 +50,51 @@ The gallery stays read-only when either setting is missing. For an existing inst
 
 ## Importing
 
-Open the import panel and choose one or more photos.
+1. Choose, drag in or paste a photo. A photo with several garments can produce a separate crop for each item.
+2. For multiple photos, select **Separate pieces** or **One piece**. For one piece, put the full garment first. Add up to three more angles, close-ups or label photos.
+3. Check that the crop contains the whole garment and choose **Use crop**. WarDrip generates a transparent cutout.
+4. Review the cutout, name and category. If a product page is available, choose **Check product source** to compare it with the garment. You can regenerate the cutout with a note.
+5. Choose **Approve** to save the piece and start its 360 spin. The app removes the import job and its original photos. Keep a copy of the label if you want to check the model again later.
 
-- One photo imports as one piece.
-- Several photos ask whether they are one piece from several angles or separate pieces. One piece takes up to four angles. Remove photos from the selection to get under the limit.
-- Each import pauses for review: confirm the crop, then the cutout and its details. The cutout can be regenerated with a note.
-- Approving the cutout saves the piece and starts the 360 spin. You can regenerate it from the item viewer.
-- OpenAI refuses to redraw some licensed characters and logos, even on clothing you own. A piece with that artwork fails at the cutout step with a message saying so, and the only option is to remove it from the queue.
+Generation continues on the server after you close the tab. Any step that needs your approval waits for you. If the image model blocks the artwork on a piece, the import panel explains the failure and lets you remove the job.
 
-Everything lives in `data/` when running locally: `library.json`, originals, jobs, and generated images.
+## Finding a product name
 
-Generation runs on the server. Closing the import panel, or the tab, does not stop it. A step that needs your approval waits until you come back.
+The default vision model, Astra, checks the photos together. It reads labels, logos and badges separately from the garment type. When there are identifying details, it can search the web for a matching product page. WarDrip uses the most specific name the evidence supports.
+
+| Evidence | Suggested name |
+| --- | --- |
+| A style code or distinctive construction matches a product page returned by the search | The official product name, including the brand |
+| A clear label or logo identifies the maker, but several styles look alike | Brand and garment type, such as **Stone Island Cargo Pants** |
+| Only the garment type and color are clear | A description, such as **Black Cargo Pants** |
+
+A badge alone rarely identifies the exact style. For the best match, include a sharp photo of the inside label with its article number. Check the linked source before approving a specific model.
+
+**Already saved a piece?** Open it while signed in and expand **Find product name**. A clear mark on the generated cutout can suggest a brand. Add an original photo or label to enable web search for a specific model. Choose **Suggest name**, review the result, then choose **Use name** and **Save**. Each lookup uses one AI request. Renaming keeps the cutout, spin, colors and tags intact.
+
+## Search and editing
+
+The viewer shows the spin, product cutout, name and category. The owner can edit **Name** and **Category**. Import automatically records the primary fabric color, an optional accent color and up to four detail tags. These also help with image generation and outfit matching.
+
+Search covers both pieces and outfits, including the pieces in each outfit. Try `gold compass cargo` to find the Stone Island pants by their accent, badge and garment type. Color names approximate the stored swatches. Use `#b9a54f` for an exact hex match. Previously saved colors and tags work without running detection again.
+
+<p align="center">
+  <img src="docs/screenshots/editor.png" alt="Stone Island Cargo Pants in the piece viewer with the spin, cutout, name and category" width="408" />
+</p>
 
 ## Looks
 
-A piece is never shown on its own. Its spin dresses you in the piece plus a top, a bottom and shoes from the rest of the wardrobe, whichever of those the piece is not. A jacket gets a top under it. When you have saved outfits, one of them often lends its pairing. Otherwise the pieces are picked at random.
+Each new spin starts as a sheet of eight views. WarDrip removes the background before separating the frames, then lines up the feet and leaves room above the hair and below the shoes. Existing spins keep their saved frames. **Regenerate** creates a new spin with the updated framing.
 
-- Worn with, under the spin, shows the pieces that were picked. Click one to open it.
-- Regenerate picks a different look.
-- A new upload gets its look the moment its cutout is approved.
-- Every saved outfit the piece is part of is listed under Looks, next to its own spin. Pick one to see the piece in that outfit. Nothing is generated for this.
+A single-piece spin fills out the look with a top, bottoms and shoes from your wardrobe. A jacket gets a top underneath. WarDrip can borrow combinations from your saved outfits and fills missing slots with neutral basics.
 
-When there are no matching pieces in your wardrobe, the spin fills in the rest of the outfit with plain, neutral basics.
+- **Worn with** lists the pieces in the spin. Select one to open it.
+- **Looks** lists saved outfits containing the piece. Switching between them reuses existing spins.
+- **Regenerate** runs a new generation and can pick a different combination and reference photo.
 
 ## Outfits
 
-Open Outfits in the left rail and choose New outfit. Each slot takes one piece: top, jacket, bottom, accessory and shoes. The jacket slot takes jackets and the tops that layer, so a hoodie or an overshirt can go over a tee. A T-shirt only goes in the top slot, and a jacket only in the jacket slot, whichever category it is filed under.
+Open **Outfits** in the left rail and choose **New outfit**. Pick up to one top, jacket, bottom, accessory and pair of shoes. The jacket slot also accepts layers like hoodies and overshirts. A T-shirt goes in the top slot.
 
 - The preview lays the cutouts out as you pick, so trying combinations is instant and free.
 - Try it on generates one 360 spin of you wearing every piece you picked. Generation keeps running on the server if you close the tab.
@@ -100,16 +114,16 @@ Locally, outfits are saved to `data/imported/outfits.json`, beside their frames.
 
 ## Sharing
 
-Anyone with the URL sees the gallery, the outfits, the spins and each piece's name, category, colors and details, with nothing to click but Close. Filters live in the URL, so `/?type=shoes&q=pollex` opens that exact view for whoever receives it. Opening a piece adds `piece=<id>` to the URL, and Copy link under the spin puts that link on the clipboard. Outfits work the same way with `outfit=<id>`. On Vercel the link previews with the name and the front view of the spin when pasted into a chat.
+Search, category and selection stay in the URL. For example, `/?type=shoes&q=pollex` opens the matching shoes. Use **Copy link** under a spin to share a specific piece or outfit. Vercel builds a link preview from the saved name and the front view.
 
-Visitors can open saved pieces and outfits. The server requires an owner session to read the import queue, view source photos and make changes.
+Visitors can browse saved pieces and outfits. The public gallery also receives the colors and tags used for search. The server requires an owner session to read the import queue, view original photos or make changes.
 
 ## Configuration
 
 | Variable | Default |
 | --- | --- |
 | `OPENAI_API_KEY` | Required |
-| `OPENAI_VISION_MODEL` | `gpt-6.3-astra`. Detects garments and calls the image tool |
+| `OPENAI_VISION_MODEL` | `gpt-6.3-astra`. Classifies garments, reads labels and looks up products |
 | `OPENAI_IMAGE_TOOL_MODEL` | Follows `OPENAI_VISION_MODEL`. Overrides the model that calls the image tool |
 | `OPENAI_IMAGE_MODEL` | `gpt-image-2.6-sunburst`. Renders cutouts and spins |
 | `OPENAI_GARMENT_MODEL` | Follows `OPENAI_IMAGE_MODEL` for cutouts |
@@ -121,17 +135,17 @@ Visitors can open saved pieces and outfits. The server requires an owner session
 | `WARDROBE_DATA_DIR` | `data` |
 | `GOOGLE_CLIENT_ID` | Unset. Web client ID for Google sign-in |
 | `WARDROBE_OWNER_EMAIL` | Unset. The single account allowed to edit |
-| `WARDROBE_DAILY_LIMIT` | `60` AI requests per UTC day. Each detection, cutout and spin counts separately, including failed attempts and manual retries. Set to `0` to pause paid work. |
+| `WARDROBE_DAILY_LIMIT` | `60` AI requests per UTC day. Each detection, product lookup, cutout and spin counts separately, including failed attempts and manual retries. Set to `0` to pause paid work. |
 | `WARDROBE_STORAGE` | Unset, which uses `data/`. Set `blob` to use Vercel Blob |
 | `BLOB_READ_WRITE_TOKEN` | Written to `.env.local` by `vercel env pull` |
 
-Existing settings in `.env`, `.env.local`, or Vercel override the defaults. Update those values to use the new settings for future generations. Choose Regenerate on a saved piece or outfit to refresh its spin.
+Settings in `.env`, `.env.local` or Vercel override these defaults. Restart the local server or redeploy after a change. New settings apply to future requests. Saved titles, cutouts and spins stay as they are until you edit or regenerate them.
 
 ## Deploy to Vercel
 
 The hosted app runs the import API as one Vercel function. A private Vercel Blob store holds the library, import jobs, reference photos, owner sessions and daily usage.
 
-`scripts/setup-vercel.sh` runs every step below in one go after `vercel login`. The manual steps follow.
+For an empty project, `scripts/setup-vercel.sh` links the project, sets up Blob, publishes local data and deploys. It replaces the project link and uploads your local library. For an existing gallery, check the linked team and project first and use the relevant steps below.
 
 1. Link the project.
 
@@ -160,7 +174,7 @@ The hosted app runs the import API as one Vercel function. A private Vercel Blob
    npm run publish-data
    ```
 
-   The script resizes every model photo to 2048 px on the long edge before it uploads. It also replaces the hosted `library.json` with your local copy, so run it before you import from the hosted app, and again after you add or change model photos. If you have built outfits locally, they replace the hosted ones the same way.
+   **Use this upload for initial setup.** The script replaces the hosted library with your local copy. It also replaces the hosted outfits if a local outfits file exists. To add a reference photo to an active gallery, upload the photo to the private store under `models/`.
 
 5. Connect the project to the GitHub repo so every merge to `main` deploys to production and every pull request gets a preview URL.
 
@@ -172,15 +186,19 @@ The hosted app runs the import API as one Vercel function. A private Vercel Blob
 
 6. Register the deployed HTTPS origin with Google and tap the profile icon on your phone to sign in.
 
-Code ships through Git. Data does not: imports and outfits made in the hosted app land in Blob directly, and `npm run publish-data` is only needed when you add model photos or import pieces locally and want them hosted. It replaces the hosted library with the local one.
+Hosted imports and edits go directly to Blob. A normal code deployment keeps those records in place. You can rename an item or fix a category on the live site without redeploying.
 
 Vercel stops a function after 300 seconds. If a generation step runs out of time, the job shows "Generation timed out. Try regenerating." six minutes after the step started.
 
 Preview deployments share production's Blob store. Keep the Google settings scoped to Production for read-only previews.
 
+## Development checks
+
+`npm run check` runs the tests and builds the production bundle. Tests cover owner access, import approval, product naming, color and tag search, and the eight-frame split. They simulate OpenAI responses to check title selection without spending the generation budget. They don’t measure recognition accuracy on real garments.
+
 ## Import with Codex
 
-The repo also bundles two Codex skills. One imports clothes from a folder and generates modeled photos; the other styles complete outfits into a modeled lookbook. The lookbook is separate from the outfits in the app: it writes square photos to `data/outfit-images/`, and the app does not show them.
+The repo bundles two Codex skills. One imports clothes from a folder and generates modeled photos. The other styles complete outfits for a lookbook. Lookbook images live in `data/outfit-images/` outside the app’s outfit gallery.
 
 ```text
 $import-clothes Import the clothes from ~/Pictures/outfits, create modeled photos, and add them to this wardrobe.

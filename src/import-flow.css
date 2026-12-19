@@ -283,9 +283,6 @@
 .import-field input:focus,
 .import-field select:focus,
 .import-field textarea:focus { outline: 1px solid var(--import-ink); outline-offset: 1px; }
-.import-color-row { display: grid; grid-template-columns: 52px 1fr; gap: 8px; }
-.import-color-row input[type="color"] { height: 44px; padding: 5px; cursor: pointer; }
-.import-field-error { color: #8a3f35; font-size: 10px; line-height: 1.35; }
 .import-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
 .import-button { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 0 16px; border: 1px solid var(--import-line); border-radius: 999px; color: var(--import-ink); background: transparent; font: 500 12px/1 "Instrument Sans", sans-serif; cursor: pointer; }
 .import-button--primary { color: var(--import-paper); background: var(--import-ink); border-color: var(--import-ink); }

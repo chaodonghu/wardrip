@@ -98,12 +98,11 @@ export function TurnaroundPanel({ turnaround, onGenerate, onCopyLink, canEdit })
   );
 }
 
-// `replacement` takes over the whole hero. `placeholder` stands in above the status line until there are frames to spin.
-export function SpinHero({ turnaround, label, replacement, placeholder }) {
+export function SpinHero({ turnaround, label, placeholder }) {
   const frames = turnaround?.frames || [];
   return (
     <div className="spin-hero">
-      {replacement || (frames.length ? <TurnaroundStrip frames={frames} label={label} /> : (
+      {frames.length ? <TurnaroundStrip frames={frames} label={label} /> : (
         <>
           {placeholder}
           <p className="turnaround-status" role="status">
@@ -111,7 +110,7 @@ export function SpinHero({ turnaround, label, replacement, placeholder }) {
             {turnaround?.status === "processing" ? "Preparing 360 view" : "No 360 view yet"}
           </p>
         </>
-      ))}
+      )}
     </div>
   );
 }

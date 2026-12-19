@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, MagnifyingGlass, Plus, SpinnerGap, Trash, X } from "@phosphor-icons/react";
-import { WardrobeImportFlow } from "./import-flow.jsx";
-import { OwnerAccess, ownerRequest, useOwnerSession } from "./owner.jsx";
+import { Check, MagnifyingGlass, SpinnerGap, Trash, X } from "@phosphor-icons/react";
+import { fileToDataUrl, WardrobeImportFlow } from "./import-flow.jsx";
+import { OwnerAccess, ownerApi, ownerRequest, useOwnerSession } from "./owner.jsx";
 import { OptimizedImage } from "./OptimizedImage.jsx";
 import { OutfitBuilder, OutfitGallery, OutfitViewer, PieceLooks, outfitPieces } from "./outfits.jsx";
 import { SpinHero, TurnaroundPanel } from "./spin.jsx";
+import { matchesSearch } from "./gallery-search.mjs";
 import { MIN_OUTFIT_PIECES } from "../shared/outfit-slots.mjs";
 
 const DELETED_STORAGE_KEY = "open-wardrobe-deleted-v1";
@@ -52,37 +53,7 @@ function writeViewToUrl({ type, query, piece, outfit }) {
   if (next !== `${window.location.pathname}${window.location.search}${window.location.hash}`) window.history.replaceState(null, "", next);
 }
 
-// Apostrophes are dropped rather than split on, so "arcteryx" finds Arc'teryx.
-const searchWords = (text) => text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f'\u2019]/g, "").split(/[^a-z0-9]+/).filter(Boolean);
-
-function withinEdits(a, b, limit) {
-  if (Math.abs(a.length - b.length) > limit) return false;
-  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= a.length; i += 1) {
-    const current = [i];
-    let rowMin = i;
-    for (let j = 1; j <= b.length; j += 1) {
-      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-      rowMin = Math.min(rowMin, current[j]);
-    }
-    if (rowMin > limit) return false;
-    previous = current;
-  }
-  return previous[b.length] <= limit;
-}
-
-// Every search word has to hit some word of the piece: as a substring, or within one edit for words of four letters or more, two for seven or more.
-function matchesSearch(item, query) {
-  const needles = searchWords(query);
-  if (!needles.length) return true;
-  const haystack = searchWords([item.name, ...(item.tags || []), TYPE_MAP[item.part]?.label || ""].join(" "));
-  const joined = haystack.join(" ");
-  const compact = haystack.join("");
-  return needles.every((needle) => joined.includes(needle) || compact.includes(needle) || haystack.some((word) => withinEdits(needle, word, needle.length >= 7 ? 2 : needle.length >= 4 ? 1 : 0)));
-}
 const TYPE_ORDER = Object.fromEntries(TYPES.slice(1).map((type, index) => [type.id, index]));
-
-
 
 function readDeletedItems() {
   try {
@@ -97,98 +68,6 @@ function persistDeletedItem(id) {
   const deleted = readDeletedItems();
   deleted.add(id);
   localStorage.setItem(DELETED_STORAGE_KEY, JSON.stringify([...deleted]));
-}
-
-function rgbToHex(red, green, blue) {
-  return `#${[red, green, blue].map((value) => Math.max(0, Math.min(255, value)).toString(16).padStart(2, "0")).join("")}`;
-}
-
-function colorDistance(first, second) {
-  return Math.sqrt(
-    ((first.red - second.red) ** 2)
-    + ((first.green - second.green) ** 2)
-    + ((first.blue - second.blue) ** 2),
-  );
-}
-
-function extractPalette(image) {
-  const canvas = document.createElement("canvas");
-  canvas.width = 72;
-  canvas.height = 72;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  context.clearRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(image, 0, 0, canvas.width, canvas.height);
-
-  const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-  const buckets = new Map();
-
-  for (let index = 0; index < pixels.length; index += 4) {
-    const alpha = pixels[index + 3];
-    if (alpha < 72) continue;
-
-    const red = pixels[index];
-    const green = pixels[index + 1];
-    const blue = pixels[index + 2];
-    const key = `${Math.round(red / 28)}-${Math.round(green / 28)}-${Math.round(blue / 28)}`;
-    const current = buckets.get(key) || { red: 0, green: 0, blue: 0, count: 0 };
-    current.red += red;
-    current.green += green;
-    current.blue += blue;
-    current.count += 1;
-    buckets.set(key, current);
-  }
-
-  const ranked = [...buckets.values()]
-    .map((bucket) => ({
-      red: Math.round(bucket.red / bucket.count),
-      green: Math.round(bucket.green / bucket.count),
-      blue: Math.round(bucket.blue / bucket.count),
-      count: bucket.count,
-    }))
-    .sort((a, b) => b.count - a.count);
-
-  const selected = [];
-  for (const color of ranked) {
-    if (selected.every((existing) => colorDistance(existing, color) > 38)) selected.push(color);
-    if (selected.length === 5) break;
-  }
-
-  return selected.map((color) => rgbToHex(color.red, color.green, color.blue));
-}
-
-function buildSamplingCanvas(image) {
-  const canvas = document.createElement("canvas");
-  canvas.width = image.naturalWidth;
-  canvas.height = image.naturalHeight;
-  canvas.getContext("2d", { willReadFrequently: true }).drawImage(image, 0, 0);
-  return canvas;
-}
-
-function sampleImageColor(image, canvas, event) {
-  const bounds = image.getBoundingClientRect();
-  const scale = Math.min(bounds.width / image.naturalWidth, bounds.height / image.naturalHeight);
-  const renderedWidth = image.naturalWidth * scale;
-  const renderedHeight = image.naturalHeight * scale;
-  const offsetX = (bounds.width - renderedWidth) / 2;
-  const offsetY = (bounds.height - renderedHeight) / 2;
-  const imageX = Math.floor((event.clientX - bounds.left - offsetX) / scale);
-  const imageY = Math.floor((event.clientY - bounds.top - offsetY) / scale);
-
-  if (imageX < 0 || imageY < 0 || imageX >= canvas.width || imageY >= canvas.height) return null;
-
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  for (let radius = 0; radius <= 18; radius += 2) {
-    const startX = Math.max(0, imageX - radius);
-    const startY = Math.max(0, imageY - radius);
-    const width = Math.min(canvas.width - startX, (radius * 2) + 1);
-    const height = Math.min(canvas.height - startY, (radius * 2) + 1);
-    const data = context.getImageData(startX, startY, width, height).data;
-    for (let index = 0; index < data.length; index += 4) {
-      if (data[index + 3] > 96) return rgbToHex(data[index], data[index + 1], data[index + 2]);
-    }
-  }
-
-  return null;
 }
 
 function GalleryItem({ item, selected, onOpen }) {
@@ -218,131 +97,56 @@ function GalleryItem({ item, selected, onOpen }) {
   );
 }
 
-function TagEditor({ tags, onChange }) {
-  const [input, setInput] = useState("");
+function ProductLookup({ id, onPick }) {
+  const photo = useRef(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState("");
 
-  const addTag = () => {
-    const nextTag = input.trim().replace(/^#/, "");
-    if (!nextTag || tags.some((tag) => tag.toLowerCase() === nextTag.toLowerCase())) return;
-    onChange([...tags, nextTag]);
-    setInput("");
+  const identify = async () => {
+    const file = photo.current.files[0];
+    setBusy(true);
+    setResult(null);
+    setError("");
+    try {
+      const imageDataUrl = file ? await fileToDataUrl(file) : undefined;
+      const suggestion = await ownerApi(`/api/import/wardrobe/${id}/identify`, {
+        method: "POST", body: JSON.stringify({ imageDataUrl }),
+      });
+      setResult(suggestion);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
-    <div className="tag-editor">
-      <div className="editable-tags">
-        {tags.map((tag) => (
-          <span className="editable-tag" key={tag}>
-            {tag}
-            <button type="button" onClick={() => onChange(tags.filter((existing) => existing !== tag))} aria-label={`Remove ${tag}`}>
-              <X size={12} weight="regular" aria-hidden="true" />
-            </button>
-          </span>
-        ))}
-      </div>
-      <div className="tag-input-row">
-        <input
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === ",") {
-              event.preventDefault();
-              addTag();
-            }
-          }}
-          placeholder="Add a detail"
-          aria-label="Add detail tag"
-        />
-        <button type="button" onClick={addTag} disabled={!input.trim()} aria-label="Add detail">
-          <Plus size={15} weight="regular" aria-hidden="true" />
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function ColorControl({ label, field, value, palette, onChange, sampling, setSampling, optional = false, onClear, onAdd }) {
-  if (optional && !value) {
-    return (
-      <div className="color-slot empty-color-slot">
-        <div className="color-slot-heading">
-          <span>{label}</span>
-          <small>Optional</small>
-        </div>
-        <p>No distinct secondary color detected.</p>
-        <button className="add-secondary-button" type="button" onClick={onAdd}>Add secondary color</button>
-      </div>
-    );
-  }
-
-  return (
-    <div className="color-slot">
-      <div className="color-slot-heading">
-        <span>{label}</span>
-        {optional && <button type="button" onClick={onClear}>Remove</button>}
-      </div>
-      <label className="selected-color-control">
-        <input
-          type="color"
-          value={value || "#9a9286"}
-          onChange={(event) => onChange(event.target.value)}
-          aria-label={`Choose ${label.toLowerCase()}`}
-        />
-        <span className="selected-color-copy">
-          <small>Selected</small>
-          <strong>{value || "Custom"}</strong>
-        </span>
-      </label>
-      <div className="suggestion-heading">
-        <span>Image suggestions</span>
-        <small>Click to apply</small>
-      </div>
-      <div className="palette" aria-label={`${label} suggestions from image`}>
-        {palette.map((color) => (
-          <button
-            type="button"
-            key={color}
-            className={value?.toLowerCase() === color.toLowerCase() ? "active" : ""}
-            style={{ backgroundColor: color }}
-            onClick={() => onChange(color)}
-            aria-label={`Use ${color} as ${label.toLowerCase()}`}
-            title={color}
-          />
-        ))}
-      </div>
-      <button
-        className={`sample-button${sampling === field ? " active" : ""}`}
-        type="button"
-        onClick={() => setSampling((current) => current === field ? null : field)}
-      >
-        {sampling === field ? "Cancel picking" : `Pick ${label.toLowerCase()} from image`}
+    <details className="product-lookup">
+      <summary>Find product name</summary>
+      <p>A clear logo on the cutout can suggest a brand. Add an original photo or style label to look up the exact model.</p>
+      <input type="file" accept="image/*" aria-label="Optional product or label photo" ref={photo} disabled={busy}
+        onChange={() => { setResult(null); setError(""); }} />
+      <button className="secondary-button" type="button" onClick={identify} disabled={busy}>
+        {busy ? "Looking up…" : "Suggest name"}
       </button>
-    </div>
+      <span>1 AI request</span>
+      {error && <p role="alert">{error}</p>}
+      {result && (
+        <div role="status">
+          <p>{result.productUrl ? "Possible product match" : "Suggested name"}<br /><strong>{result.name}</strong></p>
+          {result.productUrl && <a href={result.productUrl} target="_blank" rel="noreferrer">Check source</a>}
+          <button type="button" className="secondary-button" onClick={(event) => {
+            event.currentTarget.closest("details").open = false;
+            onPick(result.name);
+          }}>Use name</button>
+        </div>
+      )}
+    </details>
   );
 }
 
-function ItemSummary({ item }) {
-  const tags = (item.tags || []).filter(Boolean);
-  const colors = [item.color, item.secondaryColor].filter(Boolean);
-  return (
-    <div className="item-summary">
-      <h2>{item.name || TYPE_MAP[item.part]?.singular || "Wardrobe item"}</h2>
-      <dl>
-        <div><dt>Category</dt><dd>{TYPE_MAP[item.part]?.label || "Uncategorized"}</dd></div>
-        {colors.length > 0 && (
-          <div><dt>Colors</dt><dd className="summary-colors">{colors.map((color) => <span key={color}><i style={{ backgroundColor: color }} aria-hidden="true" />{color}</span>)}</dd></div>
-        )}
-        {tags.length > 0 && (
-          <div><dt>Details</dt><dd className="summary-tags">{tags.map((tag) => <span key={tag}>{tag}</span>)}</dd></div>
-        )}
-      </dl>
-    </div>
-  );
-}
-
-function ItemEditor({ draft, setDraft, palette, sampling, setSampling, sampleStatus }) {
-  const suggestedSecondary = palette.find((color) => color.toLowerCase() !== draft.color?.toLowerCase()) || "#9a9286";
-
+function ItemEditor({ draft, setDraft }) {
   return (
     <div className="item-editor">
       <label className="field">
@@ -360,52 +164,14 @@ function ItemEditor({ draft, setDraft, palette, sampling, setSampling, sampleSta
           {TYPES.slice(1).map((type) => <option value={type.id} key={type.id}>{type.label}</option>)}
         </select>
       </label>
-
-      <fieldset className="color-field">
-        <legend>Colors</legend>
-        <div className="colors-editor">
-          <ColorControl
-            label="Primary color"
-            field="primary"
-            value={draft.color}
-            palette={palette}
-            onChange={(color) => setDraft((current) => ({ ...current, color }))}
-            sampling={sampling}
-            setSampling={setSampling}
-          />
-          <ColorControl
-            label="Secondary color"
-            field="secondary"
-            value={draft.secondaryColor}
-            palette={palette}
-            onChange={(secondaryColor) => setDraft((current) => ({ ...current, secondaryColor }))}
-            sampling={sampling}
-            setSampling={setSampling}
-            optional
-            onClear={() => setDraft((current) => ({ ...current, secondaryColor: null }))}
-            onAdd={() => setDraft((current) => ({ ...current, secondaryColor: suggestedSecondary }))}
-          />
-        </div>
-        <p className="color-help" aria-live="polite">{sampling ? `Click anywhere on the garment to sample the ${sampling} color.` : sampleStatus || "Primary colors come from the image. A secondary is suggested only when a distinct color has meaningful coverage."}</p>
-      </fieldset>
-
-      <div className="field details-field">
-        <span>Details</span>
-        <TagEditor tags={draft.tags} onChange={(tags) => setDraft((current) => ({ ...current, tags }))} />
-      </div>
     </div>
   );
 }
 
 function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGenerateTurnaround, onCopyLink, onOpenPiece, onOpenOutfit, canEdit }) {
   const closeButtonRef = useRef(null);
-  const imageRef = useRef(null);
-  const samplingCanvasRef = useRef(null);
   const shakeTimerRef = useRef(null);
-  const [sampling, setSampling] = useState(null);
-  const [sampleStatus, setSampleStatus] = useState("");
-  const [palette, setPalette] = useState(item.palette || []);
-  const [draft, setDraft] = useState({ name: item.name || "", part: item.part, color: item.color || "#9a9286", secondaryColor: item.secondaryColor || null, tags: [...(item.tags || [])] });
+  const [draft, setDraft] = useState({ name: item.name || "", part: item.part });
   const [shaking, setShaking] = useState(false);
   const [closeBlocked, setCloseBlocked] = useState(false);
   const [lookId, setLookId] = useState(null);
@@ -416,22 +182,7 @@ function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGen
   const shown = looks.find(({ outfit }) => outfit.id === lookId) || null;
   const wornWith = Object.values(shown ? shown.pieces : outfitPieces(item.turnaround?.styledWith || {}, itemsById)).filter((piece) => piece.id !== item.id);
 
-  const isDirty = useMemo(() => {
-    const normalizedTags = (tags) => tags.map((tag) => tag.trim()).filter(Boolean);
-    return JSON.stringify({
-      name: draft.name.trim(),
-      part: draft.part,
-      color: draft.color?.toLowerCase() || null,
-      secondaryColor: draft.secondaryColor?.toLowerCase() || null,
-      tags: normalizedTags(draft.tags),
-    }) !== JSON.stringify({
-      name: (item.name || "").trim(),
-      part: item.part,
-      color: item.color?.toLowerCase() || null,
-      secondaryColor: item.secondaryColor?.toLowerCase() || null,
-      tags: normalizedTags(item.tags || []),
-    });
-  }, [draft, item]);
+  const isDirty = canEdit && (draft.name.trim() !== (item.name || "").trim() || draft.part !== item.part);
 
   const nudgeUnsaved = useCallback(() => {
     setCloseBlocked(true);
@@ -462,35 +213,16 @@ function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGen
 
   useEffect(() => {
     const onKeyDown = (event) => {
-      if (event.key === "Escape") {
-        if (sampling) setSampling(null);
-        else requestClose();
-      }
+      if (event.key === "Escape") requestClose();
     };
 
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [requestClose, sampling]);
+  }, [requestClose]);
 
   useEffect(() => {
     if (!isDirty) setCloseBlocked(false);
   }, [isDirty]);
-
-  // Depends on the id only, so a polled turnaround update keeps unsaved edits.
-  useEffect(() => {
-    setLookId(null);
-    setSampling(null);
-    setSampleStatus("");
-    setPalette(item.palette || []);
-    setDraft({ name: item.name || "", part: item.part, color: item.color || "#9a9286", secondaryColor: item.secondaryColor || null, tags: [...(item.tags || [])] });
-  }, [item.id]);
-
-  const cancelEditing = () => {
-    setDraft({ name: item.name || "", part: item.part, color: item.color || "#9a9286", secondaryColor: item.secondaryColor || null, tags: [...(item.tags || [])] });
-    setSampling(null);
-    setSampleStatus("");
-    onClose();
-  };
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -498,9 +230,8 @@ function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGen
     setSaving(true);
     setSaveError("");
     try {
-      await onSave({ ...item, ...draft, name: draft.name.trim(), tags: draft.tags.map((tag) => tag.trim()).filter(Boolean) });
-      setSampling(null);
-      setSampleStatus("");
+      const saved = await onSave({ id: item.id, name: draft.name.trim(), part: draft.part });
+      setDraft((current) => current === draft ? { name: saved.name, part: saved.part } : current);
     } catch (error) {
       setSaveError(error.message);
     } finally {
@@ -508,46 +239,10 @@ function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGen
     }
   };
 
-  const handleImageLoad = (event) => {
-    samplingCanvasRef.current = buildSamplingCanvas(event.currentTarget);
-    const extracted = extractPalette(event.currentTarget);
-    setPalette([...new Set([...(item.palette || []), ...extracted])].slice(0, 5));
-  };
-
-  const handleImageClick = (event) => {
-    if (!sampling || !samplingCanvasRef.current) return;
-    const color = sampleImageColor(event.currentTarget, samplingCanvasRef.current, event);
-    if (!color) {
-      setSampleStatus("That spot is transparent—try directly on the garment.");
-      return;
-    }
-    const targetField = sampling === "secondary" ? "secondaryColor" : "color";
-    setDraft((current) => ({ ...current, [targetField]: color }));
-    setPalette((current) => [color, ...current.filter((existing) => existing.toLowerCase() !== color.toLowerCase())].slice(0, 5));
-    setSampleStatus(`Sampled ${color} as the ${sampling} color.`);
-    setSampling(null);
-  };
-
-  const garmentArtwork = (
-    <div className={`viewer-art${sampling ? " sampling" : ""}`}>
-      <OptimizedImage
-        ref={imageRef}
-        src={item.image}
-        alt={`Selected ${type.toLowerCase()}`}
-        sizes="(max-width: 520px) 40vw, 300px"
-        breakpoints={[160, 240, 320, 480, 640]}
-        priority
-        onLoad={handleImageLoad}
-        onClick={handleImageClick}
-      />
-      {sampling && <span className="sample-hint">Click garment to sample</span>}
-    </div>
-  );
-
   return (
     <div className="viewer-overlay" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && requestClose()}>
     <div className="viewer-entry">
-    <aside className={`viewer editing has-spin${shaking ? " shake" : ""}`} role="dialog" aria-modal="true" aria-label="Selected wardrobe item">
+    <aside className={`viewer has-spin${shaking ? " shake" : ""}`} role="dialog" aria-modal="true" aria-label="Selected wardrobe item">
       <button className="viewer-icon-close" type="button" onClick={requestClose} aria-label="Close viewer" ref={closeButtonRef}>
         <X size={24} weight="light" aria-hidden="true" />
       </button>
@@ -555,7 +250,6 @@ function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGen
       <SpinHero
         turnaround={shown ? shown.outfit.turnaround : item.turnaround}
         label={`${draft.name || type} 360 view${shown ? `, in ${shown.outfit.name}` : ""}`}
-        replacement={sampling ? garmentArtwork : null}
       />
 
       <TurnaroundPanel turnaround={item.turnaround} onGenerate={() => { setLookId(null); return onGenerateTurnaround(item.id); }} onCopyLink={() => onCopyLink(item.id)} canEdit={canEdit} />
@@ -570,37 +264,35 @@ function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGen
         onOpenOutfit={(id) => leave(() => onOpenOutfit(id))}
       />
 
-      {!canEdit && (
-        <div className="viewer-details">
-          <ItemSummary item={item} />
+      <div className="viewer-details">
+        <div className="item-summary">
+          <OptimizedImage src={item.thumbnail || item.image} alt="" sizes="80px" breakpoints={[80, 160, 240]} priority />
+          {canEdit ? <ItemEditor draft={draft} setDraft={setDraft} /> : (
+            <div>
+              <h2>{item.name || type}</h2>
+              <p>{TYPE_MAP[item.part]?.label || "Uncategorized"}</p>
+            </div>
+          )}
         </div>
-      )}
 
-      {canEdit && <div className="viewer-details editing">
-        <ItemEditor
-          draft={draft}
-          setDraft={setDraft}
-          palette={palette}
-          sampling={sampling}
-          setSampling={setSampling}
-          sampleStatus={sampleStatus}
-        />
+        {canEdit && <>
+          <ProductLookup id={item.id} onPick={(name) => setDraft((current) => ({ ...current, name }))} />
+          {closeBlocked && <p className="unsaved-notice" role="status">Save or cancel changes before closing.</p>}
+          {saveError && <p className="unsaved-notice" role="alert">{saveError}</p>}
+          {outfitCount > 0 && <p className="outfit-usage">In {outfitCount} {outfitCount === 1 ? "outfit" : "outfits"}. Deleting this piece deletes {outfitCount === 1 ? "it" : "them"} too.</p>}
 
-        {closeBlocked && <p className="unsaved-notice" role="status">Save or cancel changes before closing.</p>}
-        {saveError && <p className="unsaved-notice" role="alert">{saveError}</p>}
-        {outfitCount > 0 && <p className="outfit-usage">In {outfitCount} {outfitCount === 1 ? "outfit" : "outfits"}. Deleting this piece deletes {outfitCount === 1 ? "it" : "them"} too.</p>}
-
-        <div className="viewer-actions">
-          <button className="delete-button" type="button" onClick={() => onDelete(item.id)}>
-            <Trash size={15} weight="regular" aria-hidden="true" /> Delete
-          </button>
-          <span className="action-spacer" />
-          <button className="secondary-button" type="button" onClick={cancelEditing}>Cancel</button>
-          <button className="primary-button" type="button" onClick={saveEditing} disabled={!isDirty || saving}>
-            {saving ? <SpinnerGap size={15} className="import-spinner" aria-hidden="true" /> : <Check size={15} weight="bold" aria-hidden="true" />} {saving ? "Saving" : "Save"}
-          </button>
-        </div>
-      </div>}
+          <div className="viewer-actions">
+            <button className="delete-button" type="button" onClick={() => onDelete(item.id)}>
+              <Trash size={15} weight="regular" aria-hidden="true" /> Delete
+            </button>
+            <span className="action-spacer" />
+            <button className="secondary-button" type="button" onClick={onClose}>Cancel</button>
+            <button className="primary-button" type="button" onClick={saveEditing} disabled={!isDirty || saving}>
+              {saving ? <SpinnerGap size={15} className="import-spinner" aria-hidden="true" /> : <Check size={15} weight="bold" aria-hidden="true" />} {saving ? "Saving" : "Save"}
+            </button>
+          </div>
+        </>}
+      </div>
     </aside>
     </div>
     </div>
@@ -698,11 +390,11 @@ export function App() {
   // An outfit answers to its own name and to anything that finds one of its pieces. Newest first.
   const visibleOutfits = useMemo(() => outfits
     .map((outfit) => ({ outfit, pieces: outfitPieces(outfit.pieces, itemsById) }))
-    .filter(({ outfit, pieces }) => matchesSearch({ name: [outfit.name, ...Object.values(pieces).map((piece) => piece.name)].join(" "), tags: Object.values(pieces).flatMap((piece) => piece.tags || []) }, query))
+    .filter(({ outfit, pieces }) => matchesSearch(query, [outfit, ...Object.values(pieces)], TYPE_MAP))
     .sort((a, b) => b.outfit.createdAt.localeCompare(a.outfit.createdAt)), [outfits, itemsById, query]);
 
   const visibleItems = useMemo(() => {
-    const filtered = items.filter((item) => (activeType === "all" || item.part === activeType) && matchesSearch(item, query));
+    const filtered = items.filter((item) => (activeType === "all" || item.part === activeType) && matchesSearch(query, [item], TYPE_MAP));
     return [...filtered].sort((a, b) => {
       if (activeType === "all") {
         const typeDifference = (TYPE_ORDER[a.part] ?? 99) - (TYPE_ORDER[b.part] ?? 99);
@@ -737,11 +429,10 @@ export function App() {
   }, [announce]);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
-  const saveItem = async (updatedItem) => {
-    const { name, part, color, secondaryColor, tags } = updatedItem;
-    const response = await ownerRequest(`/api/import/wardrobe/${updatedItem.id}`, {
+  const saveItem = async ({ id, name, part }) => {
+    const response = await ownerRequest(`/api/import/wardrobe/${id}`, {
       method: "PATCH",
-      body: JSON.stringify({ name, part, color, secondaryColor, tags }),
+      body: JSON.stringify({ name, part }),
     });
     const saved = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(saved.error || "The piece could not be saved.");
@@ -820,7 +511,7 @@ export function App() {
               value={query}
               onChange={(event) => { setQuery(event.target.value); setSelectedId(null); }}
               placeholder="Search"
-              aria-label={showingOutfits ? "Search outfits by name or piece" : "Search pieces by name or detail"}
+              aria-label={showingOutfits ? "Search outfits by name or piece" : "Search pieces by name, color or detail"}
               autoComplete="off"
               spellCheck={false}
             />
@@ -911,7 +602,7 @@ export function App() {
       </main>
 
       {toast && <div className="toast" role="status" key={toast.key}>{toast.text}</div>}
-      {selectedItem && <ItemViewer item={selectedItem} outfits={selectedItemOutfits} itemsById={itemsById} onClose={() => setSelectedId(null)} onSave={saveItem} onDelete={deleteItem} onGenerateTurnaround={generateTurnaround} onCopyLink={copyLink} onOpenPiece={setSelectedId} onOpenOutfit={(id) => { setSelectedId(null); setSelectedOutfitId(id); }} canEdit={canEdit} />}
+      {selectedItem && <ItemViewer key={selectedItem.id} item={selectedItem} outfits={selectedItemOutfits} itemsById={itemsById} onClose={() => setSelectedId(null)} onSave={saveItem} onDelete={deleteItem} onGenerateTurnaround={generateTurnaround} onCopyLink={copyLink} onOpenPiece={setSelectedId} onOpenOutfit={(id) => { setSelectedId(null); setSelectedOutfitId(id); }} canEdit={canEdit} />}
       {/* A piece opened from an outfit sits on top of it, so closing the piece returns to the outfit. */}
       {!selectedItem && selectedOutfit && <OutfitViewer outfit={selectedOutfit} pieces={outfitPieces(selectedOutfit.pieces, itemsById)} canEdit={canEdit} onClose={() => setSelectedOutfitId(null)} onGenerate={generateTurnaround} onCopyLink={copyLink} onRename={renameOutfit} onDelete={deleteOutfit} onOpenPiece={setSelectedId} />}
       {!selectedItem && !selectedOutfit && canEdit && building && <OutfitBuilder items={items} outfits={outfits} onCreate={createOutfit} onOpen={(id) => { setBuilding(false); setSelectedOutfitId(id); }} onClose={() => setBuilding(false)} />}
