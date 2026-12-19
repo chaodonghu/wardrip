@@ -43,9 +43,11 @@ Choose photos with an unobstructed torso. Bags and straps can appear in generate
 ## Owner sign-in
 
 1. Open [Google Auth Platform](https://console.cloud.google.com/auth/clients) and select or create a project. Configure the app's branding and audience. For an external app in testing, add the owner as a test user.
-2. Create an OAuth client of type **Web application**. Under **Authorized JavaScript origins**, add `http://localhost`, `http://localhost:5173` and the exact HTTPS origin of the deployed site. Include the port for each local server you use. The Google button uses a popup and returns an ID token to the app.
+2. Create an OAuth client of type **Web application**. Under **Authorized JavaScript origins**, add `http://localhost`, `http://localhost:5173` and the exact HTTPS origin of the deployed site. Include the port for each local server you use.
 3. Set `GOOGLE_CLIENT_ID` to the web client ID ending in `.apps.googleusercontent.com` and `WARDROBE_OWNER_EMAIL` to your exact Gmail or Google Workspace address. Set both in `.env` locally and in Vercel's production environment for the hosted app. The public client ID is the only Google credential the app needs. [Google setup guide](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)
 4. Select the profile icon at the bottom of the sidebar, or beside Search on a phone. The server verifies the Google token, checks the configured address and pins the Google account ID in private storage on first sign-in. Sessions last seven days. **Sign out** revokes the current browser session.
+
+If Chrome’s account chooser doesn’t open, select **Switch to pop-up sign-in**, then **Sign in with Google** again. Allow pop-ups for the gallery if your browser blocks the Google window.
 
 If Google shows `401: invalid_client` with “no registered origin”, open the Web application client that matches `GOOGLE_CLIENT_ID`. Check **Authorized JavaScript origins** against the address in the Wardrobe tab. For [local development](http://localhost:5173), save both `http://localhost` and `http://localhost:5173` as separate entries. If Vite uses a different port, add that origin too. [Google’s setup guide](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid) covers local origins and the referrer policy.
 

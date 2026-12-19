@@ -6,6 +6,11 @@
   },
   "routes": [
     {
+      "src": "/(?:index\\.html)?",
+      "headers": { "Cross-Origin-Opener-Policy": "same-origin-allow-popups" },
+      "continue": true
+    },
+    {
       "src": "/",
       "has": [
         {

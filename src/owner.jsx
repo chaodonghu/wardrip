@@ -68,6 +68,7 @@ export function useOwnerSession() {
   return session;
 }
 
+const googleTimeout = 10000;
 let googleScript;
 function loadGoogle() {
   if (!googleScript) {
@@ -75,12 +76,15 @@ function loadGoogle() {
       const script = document.createElement("script");
       script.src = "https://accounts.google.com/gsi/client";
       script.referrerPolicy = "strict-origin-when-cross-origin";
+      const timeout = setTimeout(() => script.onerror(), googleTimeout);
       script.onerror = () => {
+        clearTimeout(timeout);
         googleScript = null;
         script.remove();
         reject(new Error("Could not load Google sign-in. Check your connection and try again."));
       };
       script.onload = () => {
+        clearTimeout(timeout);
         const id = window.google?.accounts?.id;
         if (id) resolve(id);
         else script.onerror();
@@ -92,7 +96,7 @@ function loadGoogle() {
 }
 
 // Google fires "load" at 0×0, then briefly stacks the frame below its placeholder.
-// Show the dialog once the frame occupies the row by itself.
+// Reveal just the button once the frame occupies the row by itself.
 function waitForGoogleButton(host) {
   const frame = host.querySelector("iframe");
   if (!frame) return;
@@ -115,8 +119,11 @@ function waitForGoogleButton(host) {
 export function OwnerAccess({ session }) {
   const dialog = useRef(null);
   const button = useRef(null);
+  const readyUntil = useRef(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [popup, setPopup] = useState(false);
+  const [clicked, setClicked] = useState(false);
 
   const signOut = async () => {
     setBusy(true);
@@ -131,6 +138,8 @@ export function OwnerAccess({ session }) {
 
   const signIn = async ({ credential }) => {
     if (!dialog.current?.open) return;
+    readyUntil.current = 0;
+    setClicked(false);
     setBusy(true);
     try {
       await ownerApi("/api/import/auth/login", { method: "POST", body: JSON.stringify({ credential }) });
@@ -140,31 +149,49 @@ export function OwnerAccess({ session }) {
     finally { setBusy(false); }
   };
 
-  const open = async () => {
+  // Warm the library on intent. Only an actual sign-in attempt should set a challenge cookie.
+  const warmGoogle = () => {
+    if (session.googleClientId) loadGoogle().catch(() => {});
+  };
+
+  const open = async (usePopup = false) => {
     const modal = dialog.current;
-    if (!session.googleClientId) {
+    if (!modal.open) {
       modal.showModal();
-      return;
+      if (!session.googleClientId || busy) return;
+      if (button.current.firstChild && Date.now() < readyUntil.current) {
+        setClicked(false);
+        return;
+      }
     }
-    const retrying = modal.open;
+    readyUntil.current = 0;
+    setPopup(usePopup);
+    setClicked(false);
     setError("");
     setBusy(true);
     button.current.replaceChildren();
     try {
+      const started = Date.now();
       const [google, { nonce }] = await Promise.all([
-        loadGoogle(), ownerApi("/api/import/auth/challenge", { method: "POST" }),
+        loadGoogle(),
+        ownerApi("/api/import/auth/challenge", { method: "POST", signal: AbortSignal.timeout(googleTimeout) }),
       ]);
-      if (dialog.current !== modal || (retrying && !modal.open)) return;
-      google.initialize({ client_id: session.googleClientId, nonce, callback: signIn });
+      if (dialog.current !== modal || !modal.open) return;
+      google.initialize({
+        client_id: session.googleClientId, nonce, callback: signIn,
+        use_fedcm_for_button: !usePopup,
+      });
       const host = button.current;
       google.renderButton(host, {
         theme: "outline", size: "large", shape: "pill", logo_alignment: "center", width: host.clientWidth,
+        click_listener: () => setClicked(true),
       });
       await waitForGoogleButton(host);
-    } catch (err) { setError(err.message); }
-    finally { setBusy(false); }
-    // Show the finished button or error once. Never reopen a dismissed retry.
-    if (!retrying && dialog.current === modal) modal.showModal();
+      // Reuse the button across quick closes, leaving a minute on the ten-minute challenge.
+      readyUntil.current = started + 9 * 60 * 1000;
+    } catch (err) {
+      setError(err.name === "TimeoutError" ? "Sign-in timed out. Try again." : err.message);
+    } finally { setBusy(false); }
   };
 
   if (session?.error) return <button className="owner-action" onClick={sessionChanged}>Retry sign-in</button>;
@@ -178,9 +205,16 @@ export function OwnerAccess({ session }) {
   const setup = !session.googleClientId;
   if (setup && (!import.meta.env.DEV || !["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname))) return null;
   const title = setup ? "Set up sign-in" : "Sign in";
+  let instructions = popup ? "Sign in with Google in a pop-up window." : "Sign in to import clothes, edit pieces and generate outfits.";
+  if (clicked) {
+    instructions = !popup && "IdentityCredential" in window
+      ? <>No Google prompt? <button type="button" onClick={() => open(true)}>Switch to pop-up sign-in</button> and try again.</>
+      : "If Google didn’t open, allow pop-ups for this site and try again.";
+  }
   return (
     <>
-      <button className="owner-action" onClick={open} disabled={busy} aria-busy={busy} aria-label={title} aria-haspopup="dialog">
+      <button className="owner-action" onPointerEnter={warmGoogle} onFocus={warmGoogle}
+        onClick={() => open()} aria-label={title} aria-haspopup="dialog">
         {setup ? title : <UserCircle size={17} aria-hidden="true" />}
       </button>
       <dialog className="owner-dialog" ref={dialog} aria-labelledby="owner-heading" aria-busy={busy}>
@@ -193,11 +227,11 @@ export function OwnerAccess({ session }) {
           </>
         ) : (
           <>
-            <p>Sign in to import clothes, edit pieces and generate outfits.</p>
+            <p className="owner-instructions" aria-live="polite">{instructions}</p>
             <div className="owner-sign-in" hidden={!!error}>
               <div ref={button} className="owner-google-button" inert={busy} />
             </div>
-            {error && <><p role="alert">{error}</p><button className="import-button" onClick={open}>Try again</button></>}
+            {error && <><p role="alert">{error}</p><button className="import-button" onClick={() => open(popup)}>Try again</button></>}
           </>
         )}
       </dialog>
