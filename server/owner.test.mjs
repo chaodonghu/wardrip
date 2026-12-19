@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { generateKeyPair, SignJWT } from "jose";
+import { createImportApi } from "./import-api.mjs";
+import { createOwnerAccess } from "./owner.mjs";
+import { createFsStorage } from "./storage-fs.mjs";
+
+const { privateKey, publicKey } = await generateKeyPair("RS256");
+const origin = "https://wardrobe.test";
+const clientId = "test.apps.googleusercontent.com";
+const email = "owner@gmail.com";
+const jobId = "a580ee41-80fe-494a-8bb3-e01e1df48023";
+const asset = "/assets/" + jobId + "/original.png";
+const cookiePair = (response) => response.headers.getSetCookie()[0].split(";")[0];
+
+async function fixture(t, overrides = {}) {
+  const dataDir = await mkdtemp(path.join(tmpdir(), "wardrobe-test-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const storage = createFsStorage({ dataDir, modelReference: path.join(dataDir, "model.png") });
+  const env = { GOOGLE_CLIENT_ID: clientId, WARDROBE_OWNER_EMAIL: email, ...overrides };
+  const setting = (name, fallback = "") => env[name] || fallback;
+  const api = createImportApi({ storage, setting, googleKeys: publicKey, background: () => assert.fail("Unexpected generation") });
+  function request(route, { method = "GET", cookie = "", headers, data } = {}) {
+    return api.handle(new Request(origin + "/api/import" + route, {
+      method,
+      headers: { origin, cookie, "X-Wardrobe-Request": "1", ...headers },
+      body: data && JSON.stringify(data),
+    }));
+  }
+  async function signInAttempt(claims = {}) {
+    const challenge = await request("/auth/challenge", { method: "POST" });
+    const { nonce } = await challenge.json();
+    const now = Math.floor(Date.now() / 1000);
+    const credential = await new SignJWT({
+      aud: clientId, iss: "https://accounts.google.com", sub: "123", iat: now, exp: now + 600,
+      email, email_verified: true, nonce, ...claims,
+    }).setProtectedHeader({ alg: "RS256" }).sign(privateKey);
+    return () => request("/auth/login", { method: "POST", cookie: cookiePair(challenge), data: { credential } });
+  }
+  const login = async (claims) => (await signInAttempt(claims))();
+  return { storage, setting, request, login, signInAttempt };
+}
+
+test("the gallery is public but private jobs, source photos and writes require a session", async (t) => {
+  const { request, storage } = await fixture(t, { WARDROBE_IMPORT_SECRET: "retired" });
+  await storage.writeBytes("library/saved.png", Buffer.from("saved"));
+  await storage.writeJson("library/library.json", [{
+    id: "saved", importJobId: jobId, turnaround: { status: "failed", modelReference: "models/private.png", error: "private details" },
+  }]);
+  await storage.writeJson("jobs/" + jobId + "/job.json", { id: jobId, stages: {} });
+  await storage.writeBytes("jobs/" + jobId + "/original.png", Buffer.from("private"));
+  for (const route of ["/wardrobe", "/outfits", "/library/saved.png"]) {
+    assert.equal((await request(route)).status, 200);
+  }
+  assert.deepEqual(await (await request("/wardrobe")).json(), [
+    { id: "saved", turnaround: { status: "failed", error: "This 360 view is unavailable." } },
+  ]);
+  assert.deepEqual(await (await request("/config")).json(), { canEdit: false, googleClientId: clientId });
+  for (const route of ["/jobs", "/jobs/" + jobId, asset]) {
+    assert.equal((await request(route)).status, 401);
+  }
+  for (const method of ["POST", "PATCH", "DELETE"]) {
+    assert.equal((await request("/jobs", { method, headers: { authorization: "Bearer retired" } })).status, 401);
+  }
+});
+
+test("missing or invalid Google settings fail closed", async (t) => {
+  for (const settings of [{ WARDROBE_OWNER_EMAIL: "" }, { GOOGLE_CLIENT_ID: "accidental-secret" }]) {
+    const { request } = await fixture(t, settings);
+    assert.deepEqual(await (await request("/config")).json(), { canEdit: false, googleClientId: null });
+    assert.equal((await request("/auth/challenge", { method: "POST" })).status, 503);
+    assert.equal((await request("/jobs")).status, 401);
+  }
+});
+
+test("only the configured, verified Google identity can sign in", async (t) => {
+  const { login } = await fixture(t);
+  for (const claims of [{ aud: "other" }, { iss: "https://other.test" }, { nonce: "other" }, { exp: 1 }]) {
+    assert.equal((await login(claims)).status, 401);
+  }
+  assert.equal((await login({ email_verified: false })).status, 403);
+  assert.equal((await login({ email: "someone@gmail.com" })).status, 403);
+  assert.equal((await login()).status, 200);
+  assert.equal((await login({ sub: "456" })).status, 403);
+});
+
+test("non-Gmail addresses require a Google Workspace account", async (t) => {
+  const account = "owner@example.org";
+  const { login } = await fixture(t, { WARDROBE_OWNER_EMAIL: account });
+  assert.equal((await login({ email: account })).status, 403);
+  assert.equal((await login({ email: account, hd: "example.org" })).status, 200);
+});
+
+test("a Google sign-in challenge is only accepted once, even after logout", async (t) => {
+  const { signInAttempt, request } = await fixture(t);
+  const attempt = await signInAttempt();
+  const signedIn = await attempt();
+  assert.equal(signedIn.status, 200);
+  await request("/auth/logout", { method: "POST", cookie: cookiePair(signedIn) });
+  assert.equal((await attempt()).status, 401);
+});
+
+test("session cookies authorize photos and same-origin changes, then expire or revoke on logout", async (t) => {
+  const { login, request, storage } = await fixture(t);
+  const signedIn = await login();
+  assert.match(signedIn.headers.getSetCookie()[0], /^__Host-wardrobe-session=.*HttpOnly; SameSite=Strict; Secure/);
+  const cookie = cookiePair(signedIn);
+  await storage.writeBytes("jobs/" + jobId + "/original.png", Buffer.from("private"));
+  assert.equal((await (await request("/config", { cookie })).json()).canEdit, true);
+  assert.equal(await (await request(asset, { cookie })).text(), "private");
+  const logout = { method: "POST", cookie };
+  assert.equal((await request("/auth/logout", { ...logout, headers: { origin: "https://other.test" } })).status, 403);
+  assert.equal((await request("/auth/logout", { ...logout, headers: { "X-Wardrobe-Request": "" } })).status, 403);
+  assert.equal((await request("/auth/logout", logout)).status, 200);
+  assert.equal((await request(asset, { cookie })).status, 401);
+  const next = cookiePair(await login());
+  await storage.updateJson("auth/owner.json", (owner) => {
+    owner.sessions[0].expiresAt = Date.now() - 1;
+    return owner;
+  });
+  assert.equal((await request(asset, { cookie: next })).status, 401);
+});
+
+test("concurrent AI requests share a durable daily allowance", async (t) => {
+  const { storage, setting } = await fixture(t, { WARDROBE_DAILY_LIMIT: "2" });
+  const owner = createOwnerAccess({ storage, setting });
+  const results = await Promise.allSettled(Array.from({ length: 4 }, () => owner.reserveRequest()));
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 2);
+  assert.equal(results.filter((result) => result.reason?.status === 429).length, 2);
+  await assert.rejects(createOwnerAccess({ storage, setting }).reserveRequest(), { status: 429 });
+  await storage.updateJson("auth/owner.json", (record) => ({ ...record, usage: { day: "2020-01-01", used: 2 } }));
+  await owner.reserveRequest();
+});
+
+test("a paused budget leaves existing spins and cutouts intact", async (t) => {
+  const { storage, request, login } = await fixture(t, { WARDROBE_DAILY_LIMIT: "0" });
+  const cookie = cookiePair(await login());
+  const piece = { id: "import-" + jobId, turnaround: { status: "ready", frames: ["saved.png"] } };
+  const job = { id: jobId, stages: { garment: { status: "review", assetUrl: "saved.png" } } };
+  await storage.writeJson("library/library.json", [piece]);
+  const key = "jobs/" + jobId + "/job.json";
+  await storage.writeJson(key, job);
+  for (const route of ["/wardrobe/" + piece.id + "/turnaround", "/jobs/" + jobId + "/stages/garment/regenerate"]) {
+    assert.equal((await request(route, { method: "POST", cookie, data: {} })).status, 429);
+  }
+  assert.deepEqual(await storage.readJson("library/library.json"), [piece]);
+  assert.deepEqual(await storage.readJson(key), job);
+});

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, MagnifyingGlass, Plus, SpinnerGap, Trash, X } from "@phosphor-icons/react";
-import { importAuthHeaders, SECRET_CHANGE_EVENT, storedSecret, WardrobeImportFlow } from "./import-flow.jsx";
+import { WardrobeImportFlow } from "./import-flow.jsx";
+import { OwnerAccess, ownerRequest, useOwnerSession } from "./owner.jsx";
 import { OptimizedImage } from "./OptimizedImage.jsx";
 import { OutfitBuilder, OutfitGallery, OutfitViewer, PieceLooks, outfitPieces } from "./outfits.jsx";
 import { SpinHero, TurnaroundPanel } from "./spin.jsx";
@@ -606,23 +607,6 @@ function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGen
   );
 }
 
-// Editing needs the import secret when the server requires one. Until the config answers, assume it does.
-function useCanEdit() {
-  const [requiresSecret, setRequiresSecret] = useState(true);
-  const [hasSecret, setHasSecret] = useState(() => Boolean(storedSecret()));
-  useEffect(() => {
-    fetch("/api/import/config", { cache: "no-store" })
-      .then((response) => response.ok ? response.json() : null)
-      .then((config) => { if (config) setRequiresSecret(Boolean(config.requiresSecret)); })
-      .catch(() => {});
-    const update = () => setHasSecret(Boolean(storedSecret()));
-    window.addEventListener(SECRET_CHANGE_EVENT, update);
-    window.addEventListener("storage", update);
-    return () => { window.removeEventListener(SECRET_CHANGE_EVENT, update); window.removeEventListener("storage", update); };
-  }, []);
-  return !requiresSecret || hasSecret;
-}
-
 // Fresh records only replace a spin that changed, so everything else keeps its identity and unsaved edits survive a poll.
 function mergeTurnarounds(current, records) {
   const byId = new Map(records.map((record) => [record.id, record]));
@@ -653,12 +637,14 @@ export function App() {
   const [items, setItems] = useState([]);
   const [outfits, setOutfits] = useState([]);
   const [initialView] = useState(readViewFromUrl);
-  const canEdit = useCanEdit();
+  const session = useOwnerSession();
+  const canEdit = Boolean(session?.canEdit);
   const [activeType, setActiveType] = useState(initialView.type);
   const [query, setQuery] = useState(initialView.query);
   const [selectedId, setSelectedId] = useState(initialView.piece);
   const [selectedOutfitId, setSelectedOutfitId] = useState(initialView.outfit);
   const [building, setBuilding] = useState(false);
+  useEffect(() => { if (!canEdit) setBuilding(false); }, [canEdit]);
   const [loading, setLoading] = useState(true);
   const [outfitsLoading, setOutfitsLoading] = useState(true);
   const [error, setError] = useState("");
@@ -690,7 +676,7 @@ export function App() {
   useTurnaroundPolling("/api/import/outfits", outfits, setOutfits);
 
   const generateTurnaround = async (id) => {
-    const response = await fetch(`/api/import/${isOutfitId(id) ? "outfits" : "wardrobe"}/${id}/turnaround`, { method: "POST", headers: importAuthHeaders() });
+    const response = await ownerRequest(`/api/import/${isOutfitId(id) ? "outfits" : "wardrobe"}/${id}/turnaround`, { method: "POST" });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "Could not start the 360 view.");
     (isOutfitId(id) ? setOutfits : setItems)((current) => mergeTurnarounds(current, [result]));
@@ -753,13 +739,12 @@ export function App() {
 
   const saveItem = async (updatedItem) => {
     const { name, part, color, secondaryColor, tags } = updatedItem;
-    const response = await fetch(`/api/import/wardrobe/${updatedItem.id}`, {
+    const response = await ownerRequest(`/api/import/wardrobe/${updatedItem.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json", ...importAuthHeaders() },
       body: JSON.stringify({ name, part, color, secondaryColor, tags }),
     });
     const saved = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(saved.error || (response.status === 401 ? "The import secret was rejected." : "The piece could not be saved."));
+    if (!response.ok) throw new Error(saved.error || "The piece could not be saved.");
     setItems((current) => current.map((item) => item.id === saved.id ? { ...item, ...saved } : item));
     announce("Saved");
     return saved;
@@ -768,7 +753,7 @@ export function App() {
   const deleteItem = async (id) => {
     if (id.startsWith("import-")) {
       try {
-        const response = await fetch(`/api/import/wardrobe/${id}`, { method: "DELETE", headers: importAuthHeaders() });
+        const response = await ownerRequest(`/api/import/wardrobe/${id}`, { method: "DELETE" });
         if (!response.ok && response.status !== 404) throw new Error("Could not delete the imported item.");
         const orphaned = new Set((await response.json().catch(() => ({}))).outfits || []);
         setOutfits((current) => current.filter((outfit) => !orphaned.has(outfit.id)));
@@ -785,33 +770,31 @@ export function App() {
   };
 
   const createOutfit = async (pieces, name) => {
-    const response = await fetch("/api/import/outfits", {
+    const response = await ownerRequest("/api/import/outfits", {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...importAuthHeaders() },
       body: JSON.stringify({ pieces, name }),
     });
     const outfit = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(outfit.error || (response.status === 401 ? "The import secret was rejected." : "The outfit could not be started."));
+    if (!response.ok) throw new Error(outfit.error || "The outfit could not be started.");
     setOutfits((current) => current.some((existing) => existing.id === outfit.id) ? current : [...current, outfit]);
     setBuilding(false);
     setSelectedOutfitId(outfit.id);
   };
 
   const renameOutfit = async (id, name) => {
-    const response = await fetch(`/api/import/outfits/${id}`, {
+    const response = await ownerRequest(`/api/import/outfits/${id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json", ...importAuthHeaders() },
       body: JSON.stringify({ name }),
     });
     const saved = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(saved.error || (response.status === 401 ? "The import secret was rejected." : "The outfit could not be renamed."));
+    if (!response.ok) throw new Error(saved.error || "The outfit could not be renamed.");
     setOutfits((current) => current.map((outfit) => outfit.id === saved.id ? { ...outfit, name: saved.name } : outfit));
     announce("Saved");
   };
 
   const deleteOutfit = async (id) => {
     try {
-      const response = await fetch(`/api/import/outfits/${id}`, { method: "DELETE", headers: importAuthHeaders() });
+      const response = await ownerRequest(`/api/import/outfits/${id}`, { method: "DELETE" });
       if (!response.ok && response.status !== 404) throw new Error("Could not delete the outfit.");
     } catch (requestError) {
       setError(requestError.message);
@@ -864,6 +847,9 @@ export function App() {
               Outfits
             </button>
           </nav>
+          <div className={canEdit ? "gallery-account is-signed-in" : "gallery-account"}>
+            <OwnerAccess session={session} />
+          </div>
         </aside>
 
         <div className="gallery-main">
@@ -888,7 +874,7 @@ export function App() {
           {!showingOutfits && !error && !loading && !items.length && (
             <div className="gallery-empty">
               <p className="gallery-empty__title">Your wardrobe is empty.</p>
-              <p className="gallery-empty__hint">Drop a photo here, paste one, or use the button in the corner to import your first piece.</p>
+              {canEdit && <p className="gallery-empty__hint">Drop a photo here, paste one, or use the button in the corner to import your first piece.</p>}
             </div>
           )}
           {!showingOutfits && !!items.length && !visibleItems.length && (
@@ -901,7 +887,7 @@ export function App() {
               <p className="gallery-empty__hint">
                 {query.trim()
                   ? "Try a brand, a color or a shorter word. Details like “hood” or “logo” work too."
-                  : "Import one from the button in the corner, or look through everything."}
+                  : canEdit ? "Import one from the button in the corner, or look through everything." : "Look through all pieces."}
               </p>
               <button type="button" className="gallery-empty__action" onClick={() => { setQuery(""); setActiveType("all"); }}>
                 {query.trim() && activeType === "all" ? "Clear search" : "Show everything"}
@@ -928,8 +914,8 @@ export function App() {
       {selectedItem && <ItemViewer item={selectedItem} outfits={selectedItemOutfits} itemsById={itemsById} onClose={() => setSelectedId(null)} onSave={saveItem} onDelete={deleteItem} onGenerateTurnaround={generateTurnaround} onCopyLink={copyLink} onOpenPiece={setSelectedId} onOpenOutfit={(id) => { setSelectedId(null); setSelectedOutfitId(id); }} canEdit={canEdit} />}
       {/* A piece opened from an outfit sits on top of it, so closing the piece returns to the outfit. */}
       {!selectedItem && selectedOutfit && <OutfitViewer outfit={selectedOutfit} pieces={outfitPieces(selectedOutfit.pieces, itemsById)} canEdit={canEdit} onClose={() => setSelectedOutfitId(null)} onGenerate={generateTurnaround} onCopyLink={copyLink} onRename={renameOutfit} onDelete={deleteOutfit} onOpenPiece={setSelectedId} />}
-      {!selectedItem && !selectedOutfit && building && <OutfitBuilder items={items} outfits={outfits} onCreate={createOutfit} onOpen={(id) => { setBuilding(false); setSelectedOutfitId(id); }} onClose={() => setBuilding(false)} />}
-      <WardrobeImportFlow onGarmentApproved={addImportedItem} />
+      {!selectedItem && !selectedOutfit && canEdit && building && <OutfitBuilder items={items} outfits={outfits} onCreate={createOutfit} onOpen={(id) => { setBuilding(false); setSelectedOutfitId(id); }} onClose={() => setBuilding(false)} />}
+      {canEdit && <WardrobeImportFlow setup={session} onGarmentApproved={addImportedItem} />}
     </div>
   );
 }

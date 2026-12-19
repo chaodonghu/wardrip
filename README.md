@@ -23,7 +23,7 @@ A personal wardrobe gallery. Photograph a piece, get a clean cutout and a 360 sp
 - Dresses the rest of you from your own wardrobe in every spin, borrowing pairings from your saved outfits, and picks a different look each time you regenerate
 - Builds outfits from the pieces you own. Pick a top, jacket, bottom, accessory and shoes, and get one 360 spin of you wearing all of them
 - Searches the gallery by name, detail or category with typo tolerance, and keeps the search, category and open piece or outfit in the URL so a link opens the same view
-- Shows visitors a read-only gallery. Editing, importing, building outfits, regenerating and deleting need the import secret
+- Shows visitors a read-only gallery. Only the owner can view pending uploads, edit, import, build outfits, regenerate or delete.
 - Runs locally against a `data/` folder, or on Vercel with a private Blob store so you can import from your phone
 
 ## Quick start
@@ -36,7 +36,20 @@ cp .env.example .env
 npm run dev
 ```
 
-Add `OPENAI_API_KEY` to `.env` and put a few full-body photos of yourself in `data/models/`. Different outfits and settings give the generations more variety. A single photo at `data/model-reference.png` also works. The importer stays disabled until a key and at least one photo exist. Then open [localhost:5173](http://localhost:5173).
+Add `OPENAI_API_KEY` to `.env` and put a few full-body photos of yourself in `data/models/`. A single photo at `data/model-reference.png` also works. Set up owner sign-in below, restart the app and open [localhost:5173](http://localhost:5173).
+
+Choose photos with an unobstructed torso. Bags and straps can appear in generated views. To retire a reference, move it from `data/models/` to `data/retired-models/` and check the fallback photo too. On Vercel, move the matching private blob outside `models/`. Publishing local data leaves older photos in Blob. Changes affect future spins, and you can choose **Regenerate** to refresh a saved one.
+
+## Owner sign-in
+
+1. Open [Google Auth Platform](https://console.cloud.google.com/auth/clients) and select or create a project. Configure the app's branding and audience. For an external app in testing, add the owner as a test user.
+2. Create an OAuth client of type **Web application**. Under **Authorized JavaScript origins**, add `http://localhost`, `http://localhost:5173` and the exact HTTPS origin of the deployed site. Include the port for each local server you use. The Google button uses a popup and returns an ID token to the app.
+3. Set `GOOGLE_CLIENT_ID` to the web client ID ending in `.apps.googleusercontent.com` and `WARDROBE_OWNER_EMAIL` to your exact Gmail or Google Workspace address. Set both in `.env` locally and in Vercel's production environment for the hosted app. The public client ID is the only Google credential the app needs. [Google setup guide](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)
+4. Select the profile icon at the bottom of the sidebar, or beside Search on a phone. The server verifies the Google token, checks the configured address and pins the Google account ID in private storage on first sign-in. Sessions last seven days. **Sign out** revokes the current browser session.
+
+If Google shows `401: invalid_client` with “no registered origin”, open the Web application client that matches `GOOGLE_CLIENT_ID`. Check **Authorized JavaScript origins** against the address in the Wardrobe tab. For [local development](http://localhost:5173), save both `http://localhost` and `http://localhost:5173` as separate entries. If Vite uses a different port, add that origin too. [Google’s setup guide](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid) covers local origins and the referrer policy.
+
+The gallery stays read-only when either setting is missing. For an existing install, replace `WARDROBE_IMPORT_SECRET` with the two Google settings. The app discards the old browser credential. Access the editor over HTTPS or localhost.
 
 ## Importing
 
@@ -45,7 +58,7 @@ Open the import panel and choose one or more photos.
 - One photo imports as one piece.
 - Several photos ask whether they are one piece from several angles or separate pieces. One piece takes up to four angles. Remove photos from the selection to get under the limit.
 - Each import pauses for review: confirm the crop, then the cutout and its details. The cutout can be regenerated with a note.
-- Approving the cutout saves the piece and starts the 360 spin. It takes about a minute and can be regenerated from the item viewer.
+- Approving the cutout saves the piece and starts the 360 spin. You can regenerate it from the item viewer.
 - OpenAI refuses to redraw some licensed characters and logos, even on clothing you own. A piece with that artwork fails at the cutout step with a message saying so, and the only option is to remove it from the queue.
 
 Everything lives in `data/` when running locally: `library.json`, originals, jobs, and generated images.
@@ -61,14 +74,14 @@ A piece is never shown on its own. Its spin dresses you in the piece plus a top,
 - A new upload gets its look the moment its cutout is approved.
 - Every saved outfit the piece is part of is listed under Looks, next to its own spin. Pick one to see the piece in that outfit. Nothing is generated for this.
 
-With a single piece in the wardrobe there is nothing to pick from, and the spin keeps whatever your reference photo wears.
+When there are no matching pieces in your wardrobe, the spin fills in the rest of the outfit with plain, neutral basics.
 
 ## Outfits
 
 Open Outfits in the left rail and choose New outfit. Each slot takes one piece: top, jacket, bottom, accessory and shoes. The jacket slot takes jackets and the tops that layer, so a hoodie or an overshirt can go over a tee. A T-shirt only goes in the top slot, and a jacket only in the jacket slot, whichever category it is filed under.
 
 - The preview lays the cutouts out as you pick, so trying combinations is instant and free.
-- Try it on generates one 360 spin of you wearing every piece you picked. It takes about a minute and keeps running on the server if you close the tab.
+- Try it on generates one 360 spin of you wearing every piece you picked. Generation keeps running on the server if you close the tab.
 - An outfit needs at least two pieces. Slots you leave empty are filled with plain basics.
 - A combination is saved once. Pick it again and the builder opens the outfit you already have.
 - Open an outfit to spin it, rename it, regenerate it, or jump to any of its pieces.
@@ -87,28 +100,34 @@ Locally, outfits are saved to `data/imported/outfits.json`, beside their frames.
 
 Anyone with the URL sees the gallery, the outfits, the spins and each piece's name, category, colors and details, with nothing to click but Close. Filters live in the URL, so `/?type=shoes&q=pollex` opens that exact view for whoever receives it. Opening a piece adds `piece=<id>` to the URL, and Copy link under the spin puts that link on the clipboard. Outfits work the same way with `outfit=<id>`. On Vercel the link previews with the name and the front view of the spin when pasted into a chat.
 
-Editing is tied to the import secret. Open the import panel and enter it once, and that browser gets the editor back: name, category and color changes, detail tags, the outfit builder, Regenerate on the spin, and Delete. Clear the secret, or get it wrong, and the view returns to read-only.
+Visitors can open saved pieces and outfits. The server requires an owner session to read the import queue, view source photos and make changes.
 
 ## Configuration
 
 | Variable | Default |
 | --- | --- |
 | `OPENAI_API_KEY` | Required |
-| `OPENAI_VISION_MODEL` | `gpt-6.1-sol`. Detection and the image tool host |
-| `OPENAI_IMAGE_MODEL` | `gpt-image-2.6-sunburst`. Cutouts and spins |
-| `OPENAI_OUTFIT_MODEL` | `gpt-image-2.6-flare`. Outfit spins. Follows `OPENAI_IMAGE_MODEL` when that is set |
-| `OPENAI_IMAGE_QUALITY` | `high` |
+| `OPENAI_VISION_MODEL` | `gpt-6.3-astra`. Detects garments and calls the image tool |
+| `OPENAI_IMAGE_TOOL_MODEL` | Follows `OPENAI_VISION_MODEL`. Overrides the model that calls the image tool |
+| `OPENAI_IMAGE_MODEL` | `gpt-image-2.6-sunburst`. Renders cutouts and spins |
+| `OPENAI_GARMENT_MODEL` | Follows `OPENAI_IMAGE_MODEL` for cutouts |
+| `OPENAI_MODELED_MODEL` | Follows `OPENAI_IMAGE_MODEL` for single-piece spins |
+| `OPENAI_OUTFIT_MODEL` | Follows `OPENAI_IMAGE_MODEL` for outfit spins |
+| `OPENAI_IMAGE_QUALITY` | `xhigh` for cutouts and spins |
+| `OPENAI_TURNAROUND_SIZE` | `3072x2048` for the full sheet of eight views. Cutouts use `1024x1024` |
 | `WARDROBE_MODEL_REFERENCE` | `data/model-reference.png`. Fallback when `data/models/` is empty |
 | `WARDROBE_DATA_DIR` | `data` |
-| `WARDROBE_IMPORT_SECRET` | Unset. Required on Vercel |
+| `GOOGLE_CLIENT_ID` | Unset. Web client ID for Google sign-in |
+| `WARDROBE_OWNER_EMAIL` | Unset. The single account allowed to edit |
+| `WARDROBE_DAILY_LIMIT` | `60` AI requests per UTC day. Each detection, cutout and spin counts separately, including failed attempts and manual retries. Set to `0` to pause paid work. |
 | `WARDROBE_STORAGE` | Unset, which uses `data/`. Set `blob` to use Vercel Blob |
 | `BLOB_READ_WRITE_TOKEN` | Written to `.env.local` by `vercel env pull` |
 
-Other OpenAI models work by setting the two model variables. `gpt-image-2.6-flare` is the faster image option at the same price, and `gpt-6.1-terra` is the cheaper text option.
+Existing settings in `.env`, `.env.local`, or Vercel override the defaults. Update those values to use the new settings for future generations. Choose Regenerate on a saved piece or outfit to refresh its spin.
 
 ## Deploy to Vercel
 
-The hosted app runs the import API as one Vercel function and keeps the library, import jobs, and your reference photo in a private Vercel Blob store. Anyone with the URL can view the gallery. Creating, approving, regenerating, and deleting items needs the import secret.
+The hosted app runs the import API as one Vercel function. A private Vercel Blob store holds the library, import jobs, reference photos, owner sessions and daily usage.
 
 `scripts/setup-vercel.sh` runs every step below in one go after `vercel login`. The manual steps follow.
 
@@ -124,11 +143,12 @@ The hosted app runs the import API as one Vercel function and keeps the library,
    vercel blob create-store wardrobe --access private
    ```
 
-3. Add the OpenAI key and an import secret to Production. Add `OPENAI_VISION_MODEL`, `OPENAI_IMAGE_MODEL`, or `OPENAI_IMAGE_QUALITY` the same way to override the defaults.
+3. Add the OpenAI key and both Google settings to Production. Add any generation overrides from the configuration table the same way.
 
    ```bash
    vercel env add OPENAI_API_KEY production
-   vercel env add WARDROBE_IMPORT_SECRET production
+   vercel env add GOOGLE_CLIENT_ID production
+   vercel env add WARDROBE_OWNER_EMAIL production
    ```
 
 4. Pull the Blob token into `.env.local`, then upload your model photos and your local library.
@@ -148,13 +168,13 @@ The hosted app runs the import API as one Vercel function and keeps the library,
 
    Without the connection, deploy by hand with `vercel deploy --prod`.
 
-6. Open the deployed app on your phone, open the import panel, and enter the import secret. The browser remembers it, and until it has one the app stays read-only.
+6. Register the deployed HTTPS origin with Google and tap the profile icon on your phone to sign in.
 
 Code ships through Git. Data does not: imports and outfits made in the hosted app land in Blob directly, and `npm run publish-data` is only needed when you add model photos or import pieces locally and want them hosted. It replaces the hosted library with the local one.
 
 Vercel stops a function after 300 seconds. If a generation step runs out of time, the job shows "Generation timed out. Try regenerating." six minutes after the step started.
 
-Preview deployments read the same Blob store as production. They have no import secret, so they are read-only: every write is refused. Add `WARDROBE_IMPORT_SECRET` and `OPENAI_API_KEY` to the Preview environment if you want to import from a preview, knowing it writes to the real library.
+Preview deployments share production's Blob store. Keep the Google settings scoped to Production for read-only previews.
 
 ## Import with Codex
 

@@ -8,7 +8,13 @@ cd "$(dirname "$0")/.."
 PROJECT="${1:-wardrobe}"
 [ -f .env ] || { echo "No .env found. Copy .env.example and fill it in first." >&2; exit 1; }
 set -a; . ./.env; set +a
-for name in OPENAI_API_KEY OPENAI_VISION_MODEL OPENAI_IMAGE_MODEL OPENAI_IMAGE_QUALITY WARDROBE_IMPORT_SECRET; do
+env_names=(OPENAI_API_KEY GOOGLE_CLIENT_ID WARDROBE_OWNER_EMAIL)
+for name in OPENAI_VISION_MODEL OPENAI_IMAGE_TOOL_MODEL OPENAI_IMAGE_MODEL OPENAI_GARMENT_MODEL OPENAI_MODELED_MODEL OPENAI_OUTFIT_MODEL OPENAI_IMAGE_QUALITY OPENAI_TURNAROUND_SIZE WARDROBE_DAILY_LIMIT; do
+  if [ -n "${!name:-}" ]; then
+    env_names+=("$name")
+  fi
+done
+for name in "${env_names[@]}"; do
   [ -n "${!name:-}" ] || { echo "$name is empty in .env" >&2; exit 1; }
 done
 
@@ -48,7 +54,7 @@ api -X POST "https://api.vercel.com/v1/storage/stores/$STORE_ID/connections?team
   -d "{\"projectId\":\"$PROJECT_ID\",\"envVarEnvironments\":[\"production\",\"preview\",\"development\"]}" >/dev/null
 echo "Blob store: $STORE_ID (private), connected to the project"
 
-for name in OPENAI_API_KEY OPENAI_VISION_MODEL OPENAI_IMAGE_MODEL OPENAI_IMAGE_QUALITY WARDROBE_IMPORT_SECRET; do
+for name in "${env_names[@]}"; do
   vercel env rm "$name" production --yes --scope "$SCOPE" >/dev/null 2>&1 || true
   printf '%s' "${!name}" | vercel env add "$name" production --sensitive --scope "$SCOPE" >/dev/null
   echo "Env: $name set for production"

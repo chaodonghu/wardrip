@@ -1,7 +1,8 @@
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import OpenAI from "openai";
 import sharp from "sharp";
+import { createOwnerAccess } from "./owner.mjs";
 import { MIN_OUTFIT_PIECES, OUTFIT_SLOTS, outfitKey } from "../shared/outfit-slots.mjs";
 
 const API_ROOT = "/api/import/jobs";
@@ -27,14 +28,14 @@ export function isHeadwear(record = {}) {
 
 // The sheet is keyed like garments are, so the frames sit on whatever surface the viewer gives them.
 const sheetLayout = (chromaKey) => `Eight full-body views of the same person, same relaxed natural standing pose with arms at the sides, head level and a calm neutral expression, same lighting, same scale, evenly spaced at 45 degree steps: front, front-left, left, back-left, back, back-right, right, front-right. Arrange them in two rows of four on a perfectly flat, absolutely uniform solid ${chromaKey} chroma-key background, edge to edge, with thin even gaps of the same ${chromaKey} color between the views. No floor, no shadows, no dividing lines, no text or labels.`;
-const GENERIC_FACE = "Do not reproduce the person's face: give the figure a neutral, generic face with no resemblance to Image 1.";
-// The reference photos show the person in a hat, so the hair line stops it from leaking into every spin.
+const MODEL_GUIDANCE = "Use Image 1 only for the person's build, height, skin tone and proportions. Give the figure a neutral, generic face with no resemblance to Image 1. Leave out clothing and accessories from Image 1 in every view. Include a bag, backpack or its straps only when part of a selected item shown in the garment images.";
+// Keep headwear from the model photo out of the spin unless the selected piece is headwear.
 const BARE_HEAD = "The person wears no hat or beanie; they have a medium-length flow haircut with natural dark hair.";
 const wornHeadwear = (image) => `The person wears the exact headwear from Image ${image} on their head in every view, brim forward, with natural dark hair showing beneath it; wear nothing else on the head.`;
 
 export const turnaroundPrompt = (chromaKey, record = {}) => {
-  const head = isHeadwear(record) ? `${wornHeadwear(2)} The rest of the outfit is understated and neutral.` : BARE_HEAD;
-  return `Create a photographic turnaround sheet of the person in Image 1 wearing the exact garment from Image 2. ${sheetLayout(chromaKey)} Use no ${chromaKey} anywhere on the person or the garment. Preserve the person's build, height, skin tone and proportions and every garment detail including the back of the garment. ${GENERIC_FACE} ${head}`;
+  const head = isHeadwear(record) ? wornHeadwear(2) : BARE_HEAD;
+  return `Create a photographic turnaround sheet of the person in Image 1 wearing the exact garment from Image 2. ${sheetLayout(chromaKey)} Use no ${chromaKey} anywhere on the person or the garment. ${MODEL_GUIDANCE} Preserve every detail of the garment from Image 2, including its back. Complete the outfit with plain, neutral basics. ${head}`;
 };
 
 const SLOT_WEAR = {
@@ -57,7 +58,7 @@ export const outfitPrompt = (chromaKey, entries) => {
     ? `Fill in the missing ${basics.join(", ").replace(/, ([^,]+)$/, " and $1")} with plain, understated, neutral basics, and add nothing else that is visible: no other clothing, bag, jewelry or accessory.`
     : "Nothing else is visible: no other clothing, bag, jewelry or accessory.";
   const hat = entries.findIndex((entry) => entry.slot === "accessory" && isHeadwear(entry.record));
-  return `Create a photographic turnaround sheet of the person in Image 1 wearing one outfit made of these exact garments. ${garments} The person wears all of them together. ${unreferenced} ${sheetLayout(chromaKey)} Use no ${chromaKey} anywhere on the person or the garments. Preserve the person's build, height, skin tone and proportions. Preserve every garment exactly as referenced: color, material, fit, logos, graphics and text, including the back of each garment, and keep each garment's real closure; never invent a zipper, buttons or an opening. ${GENERIC_FACE} ${hat === -1 ? BARE_HEAD : wornHeadwear(hat + 2)}`;
+  return `Create a photographic turnaround sheet of the person in Image 1 wearing one outfit made of these exact garments. ${garments} The person wears all of them together. ${unreferenced} ${sheetLayout(chromaKey)} Use no ${chromaKey} anywhere on the person or the garments. ${MODEL_GUIDANCE} Preserve every garment exactly as referenced: color, material, fit, logos, graphics and text, including the back of each garment, and keep each garment's real closure; never invent a zipper, buttons or an opening. ${hat === -1 ? BARE_HEAD : wornHeadwear(hat + 2)}`;
 };
 
 const jobKey = (id, name) => `jobs/${id}/${name}`;
@@ -67,11 +68,13 @@ const turnaroundFiles = (itemId) => [
 ];
 const assetName = (url) => path.basename(new URL(url, "http://localhost").pathname);
 
-function json(status, value) {
-  return new Response(JSON.stringify(value), {
+function json(status, value, cookies = []) {
+  const response = new Response(JSON.stringify(value), {
     status,
     headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
   });
+  for (const cookie of cookies) response.headers.append("Set-Cookie", cookie);
+  return response;
 }
 
 async function body(request, limit = 25 * 1024 * 1024) {
@@ -87,11 +90,6 @@ async function body(request, limit = 25 * 1024 * 1024) {
   if (!chunks.length) return {};
   try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
   catch { throw Object.assign(new Error("Expected a JSON request body"), { status: 400 }); }
-}
-
-function sameSecret(provided, expected) {
-  const digest = (value) => createHash("sha256").update(value).digest();
-  return timingSafeEqual(digest(provided), digest(expected));
 }
 
 function publicJob(job) {
@@ -549,11 +547,12 @@ async function openAIEdit({ key, baseUrl, responseModel, imageModel, prompt, ima
       action: "edit",
       model: imageModel,
       size,
-      quality: quality || "high",
+      quality,
       ...(background ? { background } : {}),
     }],
   };
-  let stream = await client.responses.create(request);
+  // A new paid attempt must pass through the daily limit. Reconnecting to an existing stream can still retry.
+  let stream = await client.responses.create(request, { maxRetries: 0 });
   let responseId = null;
   let cursor = 0;
   let encoded = null;
@@ -608,13 +607,17 @@ export async function openAIAnalyze({ key, baseUrl, model, image, mime, singleGa
   return parsed.items;
 }
 
-export function createImportApi({ storage, setting, background }) {
+export function createImportApi({ storage, setting, background, googleKeys }) {
+  const owner = createOwnerAccess({ storage, setting, keys: googleKeys });
   const running = new Map();
   const apiBaseUrl = () => setting("OPENAI_API_BASE_URL", "https://api.openai.com/v1").replace(/\/$/, "");
-  const importSecret = () => setting("WARDROBE_IMPORT_SECRET").trim();
-  // A hosted deploy without a secret would let anyone with its URL spend the OpenAI key or edit and delete the library.
-  // Preview deployments are the usual case: they share the Blob store, and the secret is only set for production.
-  const unprotected = () => Boolean(process.env.VERCEL) && !importSecret();
+  const visionModel = () => setting("OPENAI_VISION_MODEL", "gpt-6.3-astra");
+  const imageSettings = (modelSetting) => ({
+    baseUrl: apiBaseUrl(),
+    responseModel: setting("OPENAI_IMAGE_TOOL_MODEL", visionModel()),
+    imageModel: setting(modelSetting, setting("OPENAI_IMAGE_MODEL", "gpt-image-2.6-sunburst")),
+    quality: setting("OPENAI_IMAGE_QUALITY", "xhigh"),
+  });
 
   // Every full-body photo under models/ is a candidate. The single model-reference.png stays as the fallback.
   async function listModels() {
@@ -636,20 +639,15 @@ export function createImportApi({ storage, setting, background }) {
   async function setupStatus() {
     const hasApiKey = Boolean(setting("OPENAI_API_KEY").trim());
     const hasModelReference = (await listModels()).length > 0;
-    const missingSecret = unprotected();
-    // An unprotected deploy is read-only, so the client treats it like one whose secret it does not have.
-    const requiresSecret = Boolean(importSecret()) || missingSecret;
     const missing = [
       !hasApiKey && "OPENAI_API_KEY in .env",
       !hasModelReference && `full-body photos of yourself under ${storage.modelReference}`,
-      missingSecret && "WARDROBE_IMPORT_SECRET",
     ].filter(Boolean).join(" and ");
     return {
       ready: !missing,
       hasApiKey,
       hasModelReference,
       modelReference: storage.modelReference,
-      requiresSecret,
       setupMessage: missing ? `Setup required: add ${missing}, then restart the app.` : null,
     };
   }
@@ -710,7 +708,15 @@ export function createImportApi({ storage, setting, background }) {
 
   async function createJobs(sources) {
     const [primary] = sources;
-    const detected = (await openAIAnalyze({ key: setting("OPENAI_API_KEY"), baseUrl: apiBaseUrl(), model: setting("OPENAI_VISION_MODEL", "gpt-6.1-sol"), image: primary, mime: "image/png", singleGarment: sources.length > 1 })).map(normalizeMetadata);
+    await owner.reserveRequest();
+    const detected = (await openAIAnalyze({
+      key: setting("OPENAI_API_KEY"),
+      baseUrl: apiBaseUrl(),
+      model: visionModel(),
+      image: primary,
+      mime: "image/png",
+      singleGarment: sources.length > 1,
+    })).map(normalizeMetadata);
     const sourceFiles = sources.length === 1 ? ["original.png"] : sources.map((_, index) => `original-${index + 1}.png`);
     const cropFile = "crop.png";
     const jobs = [];
@@ -753,7 +759,7 @@ export function createImportApi({ storage, setting, background }) {
     });
   }
 
-  async function generate(job, stageName) {
+  async function generate(job, stageName, { recovering = false } = {}) {
     const lock = `${job.id}:${stageName}`;
     if (running.has(lock)) return running.get(lock);
     const task = (async () => {
@@ -768,12 +774,19 @@ export function createImportApi({ storage, setting, background }) {
         const outputName = `${stageName}-${stage.attempts}.png`;
         const key = setting("OPENAI_API_KEY");
         if (!key) throw new Error("OPENAI_API_KEY is not configured");
-        let bytes;
         const sourceFiles = [current.internal.cropFile || current.internal.originalFile, ...(current.internal.sources || []).slice(1).map((source) => source.file)];
         const images = await Promise.all(sourceFiles.map(async (name) => ({ data: await requireBytes(jobKey(current.id, name)), mime: "image/png", name })));
         chromaKeyUsed = chooseChromaKey(current.metadata.color);
         const basePrompt = buildGarmentPrompt(current.metadata, chromaKeyUsed, images.length);
-        bytes = await openAIEdit({ key, baseUrl: apiBaseUrl(), responseModel: setting("OPENAI_IMAGE_TOOL_MODEL", setting("OPENAI_VISION_MODEL", "gpt-6.1-sol")), imageModel: setting("OPENAI_GARMENT_MODEL", setting("OPENAI_IMAGE_MODEL", "gpt-image-2.6-sunburst")), quality: setting("OPENAI_IMAGE_QUALITY", "high"), size: "1024x1024", images, prompt: current.stages.garment.prompt ? `${basePrompt}\nUser regeneration direction: ${current.stages.garment.prompt}` : basePrompt });
+        // Manual requests reserve capacity before changing a reviewable cutout.
+        if (recovering) await owner.reserveRequest();
+        let bytes = await openAIEdit({
+          key,
+          ...imageSettings("OPENAI_GARMENT_MODEL"),
+          size: "1024x1024",
+          images,
+          prompt: current.stages.garment.prompt ? `${basePrompt}\nUser regeneration direction: ${current.stages.garment.prompt}` : basePrompt,
+        });
         const rawName = `${stageName}-${stage.attempts}-source.png`;
         await storage.writeBytes(jobKey(current.id, rawName), bytes, "image/png");
         failedAssetUrl = `${ASSET_ROOT}/${current.id}/${rawName}`;
@@ -806,21 +819,32 @@ export function createImportApi({ storage, setting, background }) {
   // model photo in the request.
   async function turnaroundSubject(id) {
     const pieces = await loadImported();
-    if (!isOutfitId(id)) {
+    const isOutfit = isOutfitId(id);
+    const modelSetting = isOutfit ? "OPENAI_OUTFIT_MODEL" : "OPENAI_MODELED_MODEL";
+    let entries, styledWith;
+    if (isOutfit) {
+      const outfit = (await loadOutfits()).find((record) => record.id === id);
+      entries = outfitEntries(outfit?.pieces, pieces);
+      if (!entries.length) throw new Error("None of this outfit's pieces are in the wardrobe any more.");
+    } else {
       const piece = pieces.find((item) => item.id === id);
-      const imageModel = setting("OPENAI_MODELED_MODEL", setting("OPENAI_IMAGE_MODEL", "gpt-image-2.6-sunburst"));
       const slot = piece && slotOf(piece);
-      const entries = slot ? outfitEntries({ ...piece.turnaround?.styledWith, [slot]: id }, pieces) : [];
-      // With nothing to wear it with, the piece is drawn on whatever the reference photo wears.
-      if (entries.length < 2) return { garmentIds: [id], chromaKey: chooseChromaKey(piece?.color), prompt: (chromaKey) => turnaroundPrompt(chromaKey, piece), imageModel };
-      const styledWith = Object.fromEntries(entries.filter((entry) => entry.record.id !== id).map((entry) => [entry.slot, entry.record.id]));
-      return { garmentIds: entries.map((entry) => entry.record.id), chromaKey: chooseChromaKey(...entries.map((entry) => entry.record.color)), prompt: (chromaKey) => outfitPrompt(chromaKey, entries), imageModel, styledWith };
+      entries = slot ? outfitEntries({ ...piece.turnaround?.styledWith, [slot]: id }, pieces) : [];
+      if (entries.length < 2) return {
+        garmentIds: [id],
+        chromaKey: chooseChromaKey(piece?.color),
+        prompt: (chromaKey) => turnaroundPrompt(chromaKey, piece),
+        modelSetting,
+      };
+      styledWith = Object.fromEntries(entries.filter((entry) => entry.record.id !== id).map((entry) => [entry.slot, entry.record.id]));
     }
-    const outfit = (await loadOutfits()).find((record) => record.id === id);
-    const entries = outfitEntries(outfit?.pieces, pieces);
-    if (!entries.length) throw new Error("None of this outfit's pieces are in the wardrobe any more.");
-    // Outfits default to the faster image model: a spin of several pieces is something to try and retry.
-    return { garmentIds: entries.map((entry) => entry.record.id), chromaKey: chooseChromaKey(...entries.map((entry) => entry.record.color)), prompt: (chromaKey) => outfitPrompt(chromaKey, entries), imageModel: setting("OPENAI_OUTFIT_MODEL", setting("OPENAI_IMAGE_MODEL", "gpt-image-2.6-flare")) };
+    return {
+      garmentIds: entries.map((entry) => entry.record.id),
+      chromaKey: chooseChromaKey(...entries.map((entry) => entry.record.color)),
+      prompt: (chromaKey) => outfitPrompt(chromaKey, entries),
+      modelSetting,
+      styledWith,
+    };
   }
 
   async function generateTurnaround(itemId) {
@@ -832,10 +856,16 @@ export function createImportApi({ storage, setting, background }) {
         const key = setting("OPENAI_API_KEY");
         if (!key) throw new Error("OPENAI_API_KEY is not configured");
         const model = await pickModel();
-        const { garmentIds, chromaKey, prompt, imageModel, styledWith } = await turnaroundSubject(itemId);
+        const { garmentIds, chromaKey, prompt, modelSetting, styledWith } = await turnaroundSubject(itemId);
         styled = Boolean(styledWith);
         const garments = await Promise.all(garmentIds.map(async (id) => ({ data: await requireBytes(`library/${id}-garment.png`), mime: "image/png", name: `${id}-garment.png` })));
-        const sheet = await openAIEdit({ key, baseUrl: apiBaseUrl(), responseModel: setting("OPENAI_IMAGE_TOOL_MODEL", setting("OPENAI_VISION_MODEL", "gpt-6.1-sol")), imageModel, quality: setting("OPENAI_IMAGE_QUALITY", "high"), size: "1536x1024", images: [{ data: model.data, mime: "image/png", name: "model.png" }, ...garments], prompt: prompt(chromaKey) });
+        const sheet = await openAIEdit({
+          key,
+          ...imageSettings(modelSetting),
+          size: setting("OPENAI_TURNAROUND_SIZE", "3072x2048"),
+          images: [{ data: model.data, mime: "image/png", name: "model.png" }, ...garments],
+          prompt: prompt(chromaKey),
+        });
         const keyed = await Promise.all((await sliceTurnaround(sheet)).map(async (frame) => (await processChromaBackground(frame, chromaKey, { frame: false })).bytes));
         const frames = await stabilizeTurnaround(keyed);
         const names = turnaroundFiles(itemId);
@@ -871,9 +901,20 @@ export function createImportApi({ storage, setting, background }) {
 
   async function startTurnaround(itemId) {
     const look = isOutfitId(itemId) ? null : await planLook(itemId);
+    await owner.reserveRequest();
     const record = await patchRecord(itemId, () => ({ turnaround: turnaroundState("processing", look ? { styledWith: look } : {}) }));
     if (record) background(generateTurnaround(itemId));
     return record;
+  }
+
+  // The cutout has already been saved. Leave it available even when its first spin must wait.
+  async function startFirstTurnaround(itemId) {
+    try { await startTurnaround(itemId); }
+    catch (error) {
+      await patchRecord(itemId, () => ({ turnaround: turnaroundState("failed", {
+        error: error.status === 429 ? error.message : "Could not start the 360 view. Try again.",
+      }) }));
+    }
   }
 
   const turnaroundStuck = (record) => record.turnaround?.status === "processing"
@@ -897,11 +938,18 @@ export function createImportApi({ storage, setting, background }) {
   async function route(request, url) {
     const listed = { "/api/import/wardrobe": LIBRARY_KEY, "/api/import/outfits": OUTFITS_KEY }[url.pathname];
     if (listed && request.method === "GET") {
-      const stuck = (await loadList(listed)).filter(turnaroundStuck);
-      for (const record of stuck) {
-        await patchRecord(record.id, () => ({ turnaround: turnaroundState("failed", { error: "Generation timed out. Try again." }) }));
-      }
-      return json(200, await loadList(listed));
+      const records = await loadList(listed);
+      const showErrors = records.some((item) => item.turnaround?.error) && await owner.session(request, url);
+      return json(200, records.map(({ importJobId, ...record }) => {
+        if (turnaroundStuck(record)) {
+          record.turnaround = turnaroundState("failed", { error: "Generation timed out. Try again." });
+        } else if (record.turnaround) {
+          const { modelReference, ...spin } = record.turnaround;
+          if (spin.error && !showErrors) spin.error = "This 360 view is unavailable.";
+          record.turnaround = spin;
+        }
+        return record;
+      }));
     }
     const turnaroundMatch = url.pathname.match(/^\/api\/import\/(?:wardrobe\/(import-[a-f0-9-]{36})|outfits\/(outfit-[a-f0-9-]{36}))\/turnaround$/i);
     if (turnaroundMatch && request.method === "POST") {
@@ -916,9 +964,10 @@ export function createImportApi({ storage, setting, background }) {
     if (url.pathname === "/api/import/outfits" && request.method === "POST") {
       const input = (await body(request)) || {};
       const pieces = outfitSelection(input.pieces, await loadImported());
-      const { outfit, created } = await updateList(OUTFITS_KEY, (outfits) => {
+      const { outfit, created } = await updateList(OUTFITS_KEY, async (outfits) => {
         const existing = outfits.find((saved) => outfitKey(saved.pieces) === outfitKey(pieces));
         if (existing) return { result: { outfit: existing, created: false } };
+        await owner.reserveRequest();
         const added = { id: `outfit-${randomUUID()}`, name: outfitName(input.name) || nextOutfitName(outfits), pieces, turnaround: turnaroundState("processing"), createdAt: new Date().toISOString() };
         return { next: [...outfits, added], result: { outfit: added, created: true } };
       });
@@ -935,9 +984,6 @@ export function createImportApi({ storage, setting, background }) {
     if (outfitMatch && request.method === "DELETE") {
       const removed = await removeOutfits((outfit) => outfit.id === outfitMatch[1]);
       return removed.length ? json(200, { deleted: true, id: outfitMatch[1] }) : json(404, { error: "Outfit not found" });
-    }
-    if (url.pathname === "/api/import/config" && request.method === "GET") {
-      return json(200, await setupStatus());
     }
     const wardrobeDeleteMatch = url.pathname.match(/^\/api\/import\/wardrobe\/(import-[a-f0-9-]{36})$/i);
     // Edits from the viewer. Only the editable fields change; images, spin and ids stay as they are.
@@ -1049,6 +1095,8 @@ export function createImportApi({ storage, setting, background }) {
       if (decision === "regenerate") {
         if (stageName === "crop") throw Object.assign(new Error("Upload the image again to create new crops"), { status: 400 });
         const input = await body(request);
+        if (["processing", "queued"].includes(job.stages[stageName].status)) return json(409, { error: "The cutout is already being prepared." });
+        await owner.reserveRequest();
         job.stages[stageName].prompt = typeof input.prompt === "string" ? input.prompt.trim().slice(0, 1200) || null : null;
         job.stages[stageName].status = "queued";
         job.stages[stageName].decision = null;
@@ -1065,6 +1113,7 @@ export function createImportApi({ storage, setting, background }) {
       job.stages[stageName].error = null;
       job.stages[stageName].updatedAt = new Date().toISOString();
       const startGarment = stageName === "crop" && decision === "approve" && job.stages.garment.status === "pending";
+      if (startGarment) await owner.reserveRequest();
       const finish = stageName === "garment" && decision === "approve";
       if (finish) job.status = "complete";
       await saveJob(job);
@@ -1078,8 +1127,7 @@ export function createImportApi({ storage, setting, background }) {
           await saveJob(job);
           throw error;
         }
-        // persistImported already saved the piece. If this fails, the viewer offers to generate the 360 view instead.
-        await startTurnaround(`import-${job.id}`).catch(() => {});
+        await startFirstTurnaround(`import-${job.id}`).catch(() => {});
       }
       if (decision === "reject") await removeJob(job.id);
       if (startGarment) background(generate(job, "garment"));
@@ -1094,14 +1142,36 @@ export function createImportApi({ storage, setting, background }) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith("/api/import/")) return json(404, { error: "Not found" });
     try {
-      const secret = importSecret();
-      if (request.method !== "GET" && unprotected()) return json(503, { error: "This deployment has no WARDROBE_IMPORT_SECRET, so it is read-only." });
-      if (secret && request.method !== "GET") {
-        const header = request.headers.get("authorization") || "";
-        if (!header.startsWith("Bearer ") || !sameSecret(header.slice("Bearer ".length), secret)) {
-          return json(401, { error: "Import secret required" });
-        }
+      const { pathname } = url;
+      const publicRead = request.method === "GET" && (
+        pathname === "/api/import/wardrobe" || pathname === "/api/import/outfits" ||
+        pathname.startsWith(LIBRARY_ASSET_ROOT + "/")
+      );
+      if (publicRead) return await route(request, url);
+
+      const secure = url.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+      if (request.method === "GET" && pathname === "/api/import/config") {
+        const session = secure && await owner.session(request, url);
+        if (!session) return json(200, { canEdit: false, googleClientId: secure ? owner.clientId : null });
+        return json(200, { canEdit: true, expiresInMs: session.expiresAt - Date.now(), ...await setupStatus() });
       }
+      if (!secure) return json(403, { error: "Owner access requires HTTPS or localhost." });
+      if (request.method !== "GET" && (request.headers.get("origin") !== url.origin ||
+          request.headers.get("x-wardrobe-request") !== "1")) {
+        return json(403, { error: "A same-origin Wardrobe request is required." });
+      }
+      if (request.method === "POST" && pathname === "/api/import/auth/challenge") {
+        const { nonce, cookie } = owner.challenge(url);
+        return json(200, { nonce }, [cookie]);
+      }
+      if (request.method === "POST" && pathname === "/api/import/auth/login") {
+        const data = await body(request, 16384);
+        return json(200, { ok: true }, await owner.signIn(request, url, data?.credential));
+      }
+      if (request.method === "POST" && pathname === "/api/import/auth/logout") {
+        return json(200, { ok: true }, [await owner.signOut(request, url)]);
+      }
+      if (!(await owner.session(request, url))) return json(401, { error: "Sign in as the wardrobe owner." });
       return await route(request, url);
     } catch (error) {
       const statusCode = error.code === "ENOENT" ? 404 : error.status || 500;
@@ -1117,7 +1187,7 @@ export function createImportApi({ storage, setting, background }) {
     try {
       const record = await persistImported(job);
       await removeJob(job.id);
-      if (!record.turnaround) await startTurnaround(record.id).catch(() => {});
+      if (!record.turnaround) await startFirstTurnaround(record.id).catch(() => {});
       return true;
     } catch {
       job.status = "active";
@@ -1130,6 +1200,7 @@ export function createImportApi({ storage, setting, background }) {
   }
 
   async function recoverJobs() {
+    if (!owner.clientId) return;
     for (const id of await storage.listJobIds()) {
       const job = await loadJob(id);
       if (!job) continue;
@@ -1145,7 +1216,7 @@ export function createImportApi({ storage, setting, background }) {
       if (["processing", "queued"].includes(job.stages.garment.status)) {
         job.stages.garment.status = "pending";
         await saveJob(job);
-        background(generate(job, "garment"));
+        background(generate(job, "garment", { recovering: true }));
       }
     }
   }

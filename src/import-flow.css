@@ -346,5 +346,45 @@
   .import-spinner { animation: none !important; }
 }
 
-.import-secret { display: flex; align-items: end; gap: 8px; margin-bottom: 18px; }
-.import-secret .import-field { flex: 1; }
+.owner-action {
+  display: block;
+  min-width: 44px;
+  min-height: 36px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.owner-action > svg { display: block; }
+.owner-action:disabled { cursor: progress; }
+.owner-action:hover, .owner-action:focus-visible { color: var(--ink); }
+.owner-action:hover { text-decoration: underline; text-underline-offset: 3px; }
+.owner-action:focus-visible { outline: 1px solid var(--ink); outline-offset: 3px; }
+.owner-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(370px, calc(100vw - 32px));
+  padding: 28px min(28px, 6.25vw);
+  color: var(--ink);
+  background: var(--import-paper);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  box-shadow: var(--import-shadow);
+}
+/* Give Google a measurable width before showModal() without displaying a loading dialog. */
+.owner-dialog[aria-busy="true"]:not([open]) { display: block; visibility: hidden; }
+.owner-dialog::backdrop { background: rgba(35, 33, 28, .3); backdrop-filter: blur(8px); }
+.owner-dialog .import-icon-button { position: absolute; top: 12px; right: 12px; }
+.owner-dialog h2 { margin: 0; font-size: 25px; font-weight: 500; letter-spacing: -.035em; }
+.owner-dialog p { margin: 10px 0 22px; color: var(--muted); font-size: 14px; line-height: 1.45; }
+.owner-sign-in:not([hidden]) {
+  display: grid;
+  grid-template: 40px / minmax(0, 1fr);
+  place-items: center;
+}
+.owner-google-button { display: grid; justify-items: center; width: min(240px, 100%); }
+.gallery-account [role="alert"] { color: var(--accent); font-size: 13px; }
