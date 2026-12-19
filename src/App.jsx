@@ -5,6 +5,7 @@ import { OwnerAccess, ownerApi, ownerRequest, useOwnerSession } from "./owner.js
 import { OptimizedImage } from "./OptimizedImage.jsx";
 import { OutfitBuilder, OutfitGallery, OutfitViewer, PieceLooks, outfitPieces } from "./outfits.jsx";
 import { SpinHero, TurnaroundPanel } from "./spin.jsx";
+import { matchesSearch } from "./gallery-search.mjs";
 import { MIN_OUTFIT_PIECES } from "../shared/outfit-slots.mjs";
 
 const DELETED_STORAGE_KEY = "open-wardrobe-deleted-v1";
@@ -52,37 +53,7 @@ function writeViewToUrl({ type, query, piece, outfit }) {
   if (next !== `${window.location.pathname}${window.location.search}${window.location.hash}`) window.history.replaceState(null, "", next);
 }
 
-// Apostrophes are dropped rather than split on, so "arcteryx" finds Arc'teryx.
-const searchWords = (text) => text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f'\u2019]/g, "").split(/[^a-z0-9]+/).filter(Boolean);
-
-function withinEdits(a, b, limit) {
-  if (Math.abs(a.length - b.length) > limit) return false;
-  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= a.length; i += 1) {
-    const current = [i];
-    let rowMin = i;
-    for (let j = 1; j <= b.length; j += 1) {
-      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-      rowMin = Math.min(rowMin, current[j]);
-    }
-    if (rowMin > limit) return false;
-    previous = current;
-  }
-  return previous[b.length] <= limit;
-}
-
-// Every search word has to hit some word of the piece: as a substring, or within one edit for words of four letters or more, two for seven or more.
-function matchesSearch(item, query) {
-  const needles = searchWords(query);
-  if (!needles.length) return true;
-  const haystack = searchWords([item.name, ...(item.tags || []), TYPE_MAP[item.part]?.label || ""].join(" "));
-  const joined = haystack.join(" ");
-  const compact = haystack.join("");
-  return needles.every((needle) => joined.includes(needle) || compact.includes(needle) || haystack.some((word) => withinEdits(needle, word, needle.length >= 7 ? 2 : needle.length >= 4 ? 1 : 0)));
-}
 const TYPE_ORDER = Object.fromEntries(TYPES.slice(1).map((type, index) => [type.id, index]));
-
-
 
 function readDeletedItems() {
   try {
@@ -419,11 +390,11 @@ export function App() {
   // An outfit answers to its own name and to anything that finds one of its pieces. Newest first.
   const visibleOutfits = useMemo(() => outfits
     .map((outfit) => ({ outfit, pieces: outfitPieces(outfit.pieces, itemsById) }))
-    .filter(({ outfit, pieces }) => matchesSearch({ name: [outfit.name, ...Object.values(pieces).map((piece) => piece.name)].join(" "), tags: Object.values(pieces).flatMap((piece) => piece.tags || []) }, query))
+    .filter(({ outfit, pieces }) => matchesSearch(query, [outfit, ...Object.values(pieces)], TYPE_MAP))
     .sort((a, b) => b.outfit.createdAt.localeCompare(a.outfit.createdAt)), [outfits, itemsById, query]);
 
   const visibleItems = useMemo(() => {
-    const filtered = items.filter((item) => (activeType === "all" || item.part === activeType) && matchesSearch(item, query));
+    const filtered = items.filter((item) => (activeType === "all" || item.part === activeType) && matchesSearch(query, [item], TYPE_MAP));
     return [...filtered].sort((a, b) => {
       if (activeType === "all") {
         const typeDifference = (TYPE_ORDER[a.part] ?? 99) - (TYPE_ORDER[b.part] ?? 99);
@@ -540,7 +511,7 @@ export function App() {
               value={query}
               onChange={(event) => { setQuery(event.target.value); setSelectedId(null); }}
               placeholder="Search"
-              aria-label={showingOutfits ? "Search outfits by name or piece" : "Search pieces by name or detail"}
+              aria-label={showingOutfits ? "Search outfits by name or piece" : "Search pieces by name, color or detail"}
               autoComplete="off"
               spellCheck={false}
             />

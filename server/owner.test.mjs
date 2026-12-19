@@ -145,11 +145,61 @@ test("renaming and recategorizing a piece keeps its search and generation data",
   };
   await storage.writeJson("library/library.json", [piece]);
   const data = { name: "Black Cargo Pants", part: "lowerbody" };
-  const res = await request("/wardrobe/" + piece.id, { method: "PATCH", cookie, data: { ...data, turnaround: null } });
+  const res = await request("/wardrobe/" + piece.id, {
+    method: "PATCH", cookie,
+    data: { ...data, color: "#ffffff", secondaryColor: null, tags: [], turnaround: null },
+  });
   assert.equal(res.status, 200);
   const [{ updatedAt, ...stored }] = await storage.readJson("library/library.json");
   assert.ok(updatedAt);
   assert.deepEqual(stored, { ...piece, ...data });
+});
+
+test("review and approval keep the classified colors and tags with a sourced product name", async (t) => {
+  const { request, storage, login } = await fixture(t, { OPENAI_API_KEY: "test", WARDROBE_DAILY_LIMIT: "1" });
+  await storage.writeBytes("models/example.png", Buffer.from("test model"));
+  const cookie = cookiePair(await login());
+  const image = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#141512" } }).png().toBuffer();
+  const productUrl = "https://brand.test/products/cargo-42";
+  const tags = ["cargo pants", "compass badge"];
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    const input = JSON.parse(init.body);
+    assert.equal(input.tools[0].type, "web_search");
+    return Response.json({
+      output: [{ type: "web_search_call", action: { sources: [{ url: productUrl }] } }],
+      output_text: JSON.stringify({ items: [{
+        name: "Black Cargo Pants", productName: "Brand Cargo 42", productUrl,
+        part: "lowerbody", color: "#141512", secondaryColor: "#B9A54F", tags,
+        boundingBox: { x: 0, y: 0, width: 1000, height: 1000 },
+      }] }),
+    });
+  });
+  const upload = await request("/jobs", {
+    method: "POST", cookie, data: { imageDataUrl: "data:image/png;base64," + image.toString("base64") },
+  });
+  assert.equal(upload.status, 202);
+  const { jobs: [job] } = await upload.json();
+  assert.equal(job.metadata.name, "Brand Cargo 42");
+  assert.equal(job.productUrl, productUrl);
+  const route = "/jobs/" + job.id;
+  const review = await request(route + "/metadata", {
+    method: "PATCH", cookie,
+    data: { metadata: { name: "Cargo 42", tags: [], color: "#000000", secondaryColor: null } },
+  });
+  assert.equal(review.status, 200);
+  assert.deepEqual((await review.json()).metadata, { ...job.metadata, name: "Cargo 42" });
+
+  // Supply the finished cutout without calling an image model.
+  const key = "jobs/" + job.id + "/job.json";
+  const stored = await storage.readJson(key);
+  stored.stages.garment = { status: "review", assetUrl: route + "/garment.png" };
+  await storage.writeJson(key, stored);
+  await storage.writeBytes("jobs/" + job.id + "/garment.png", image);
+  assert.equal((await request(route + "/stages/garment/approve", { method: "POST", cookie })).status, 200);
+  const [saved] = await (await request("/wardrobe")).json();
+  assert.equal(saved.name, "Cargo 42");
+  assert.deepEqual(saved.palette, ["#141512", "#b9a54f"]);
+  assert.deepEqual(saved.tags, tags);
 });
 
 test("product lookup is owner-only, counts once, and suggests a name without changing the piece", async (t) => {

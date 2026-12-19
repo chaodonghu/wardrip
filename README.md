@@ -22,7 +22,7 @@ A personal wardrobe gallery. Photograph a piece, get a clean cutout and a 360 sp
 - Draws a different reference photo of you from a pool for every generation, so the look varies between pieces and regenerations
 - Dresses the rest of you from your own wardrobe in every spin, borrowing pairings from your saved outfits, and picks a different look each time you regenerate
 - Builds outfits from the pieces you own. Pick a top, jacket, bottom, accessory and shoes, and get one 360 spin of you wearing all of them
-- Searches the gallery by name, detail or category with typo tolerance, and keeps the search, category and open piece or outfit in the URL so a link opens the same view
+- Searches pieces and outfits by name, category, color or detail, and keeps the current view in the URL
 - Shows visitors a read-only gallery. Only the owner can view pending uploads, edit, import, build outfits, regenerate or delete.
 - Runs locally against a `data/` folder, or on Vercel with a private Blob store so you can import from your phone
 
@@ -106,7 +106,9 @@ Locally, outfits are saved to `data/imported/outfits.json`, beside their frames.
 
 ## Sharing
 
-The piece viewer shows the spin, product cutout, name and category. WarDrip still uses the colors for image processing and the tags for search and outfit matching.
+The piece viewer shows the spin, product cutout, name and category. WarDrip detects the fabric and accent colors and generates detail tags during import. Editing the name or category preserves those details for search, outfit matching and image generation.
+
+Search by a common color name, an exact hex code or a detail such as `cargo pockets`. Color names approximate the saved swatches, so a search like `black gold cargo` can find a pair of black pants with a gold accent even if the title only contains the model name.
 
 Filters live in the URL, so `/?type=shoes&q=pollex` opens that exact view for whoever receives it. Opening a piece adds `piece=<id>` to the URL, and **Copy link** under the spin puts that link on the clipboard. Outfits work the same way with `outfit=<id>`. On Vercel the link previews with the name and the front view of the spin when pasted into a chat.
 
