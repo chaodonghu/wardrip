@@ -1,4 +1,4 @@
-import { BlobNotFoundError, del, get, head, list, put } from "@vercel/blob";
+import { BlobNotFoundError, BlobPreconditionFailedError, del, get, head, list, put } from "@vercel/blob";
 
 export function createBlobStorage({ token }) {
   if (!token) throw new Error("BLOB_READ_WRITE_TOKEN is not configured");
@@ -33,6 +33,26 @@ export function createBlobStorage({ token }) {
       return bytes === null ? null : JSON.parse(bytes.toString("utf8"));
     },
     writeJson: (key, value) => writeBytes(key, `${JSON.stringify(value, null, 2)}\n`, "application/json"),
+    // Sessions and usage share one private record across serverless instances.
+    async updateJson(key, update) {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const current = await get(key, { ...auth, access: "private", useCache: false });
+        if (current && !current.blob.etag) throw new Error("Cannot safely update the owner record without an ETag.");
+        const value = current ? await new Response(current.stream).json() : null;
+        const next = update(value);
+        try {
+          await put(key, JSON.stringify(next), {
+            ...auth, access: "private", addRandomSuffix: false, contentType: "application/json",
+            ...(current ? { ifMatch: current.blob.etag } : { allowOverwrite: false }),
+          });
+          return;
+        } catch (error) {
+          // Another request may have created the record after our first read.
+          if (!(error instanceof BlobPreconditionFailedError) && (current || !(await this.exists(key)))) throw error;
+        }
+      }
+      throw new Error("Concurrent updates to the owner record. Try again.");
+    },
     readBytes,
     writeBytes,
     async exists(key) {

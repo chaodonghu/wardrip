@@ -3,6 +3,7 @@ import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 
 import path from "node:path";
 
 const MODEL_REFERENCE_KEY = "model-reference.png";
+const updates = new Map();
 
 export function createFsStorage({ root = process.cwd(), dataDir = "data", modelReference = "data/model-reference.png" } = {}) {
   const dataRoot = path.resolve(root, dataDir);
@@ -13,6 +14,7 @@ export function createFsStorage({ root = process.cwd(), dataDir = "data", modelR
   // library.json and imported/ sit directly under the data dir because the bundled Codex skills write that layout.
   function file(key) {
     if (key === MODEL_REFERENCE_KEY) return modelReferencePath;
+    if (key === "auth/owner.json") return path.join(dataRoot, key);
     if (key.startsWith("models/")) return path.join(modelsDir, key.slice("models/".length));
     if (key === "library/library.json") return path.join(dataRoot, "library.json");
     if (key.startsWith("library/")) return path.join(dataRoot, "imported", key.slice("library/".length));
@@ -49,6 +51,17 @@ export function createFsStorage({ root = process.cwd(), dataDir = "data", modelR
     },
     async writeJson(key, value) {
       await atomicWrite(file(key), `${JSON.stringify(value, null, 2)}\n`);
+    },
+    async updateJson(key, update) {
+      const target = file(key);
+      const previous = updates.get(target) || Promise.resolve();
+      const write = previous.catch(() => {}).then(async () => {
+        const next = update(await this.readJson(key));
+        await this.writeJson(key, next);
+      });
+      updates.set(target, write);
+      try { await write; }
+      finally { if (updates.get(target) === write) updates.delete(target); }
     },
     readBytes: (key) => readOrNull(key),
     async writeBytes(key, bytes) {

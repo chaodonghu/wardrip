@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowCounterClockwise, Check, Plus, SpinnerGap, Trash, UploadSimple, WarningCircle, X } from "@phosphor-icons/react";
+import { ownerApi as api } from "./owner.jsx";
 import "./import-flow.css";
 
 const API = "/api/import/jobs";
-const CONFIG_API = "/api/import/config";
 const PARTS = [
   ["upperbody", "Tops"],
   ["wholebody_up", "Jackets"],
@@ -12,7 +12,6 @@ const PARTS = [
   ["shoes", "Shoes"],
 ];
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
-const SECRET_KEY = "wardrobe-import-secret";
 // Vercel rejects request bodies over 4.5 MB, so photos shrink before upload and an angle batch splits that budget.
 const UPLOAD_LIMITS = {
   single: { maxEdge: 2048, passthroughBytes: 1.5 * 1024 * 1024 },
@@ -46,47 +45,6 @@ async function fileToDataUrl(file, { maxEdge, passthroughBytes }) {
   context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
   return canvas.toDataURL("image/jpeg", 0.9);
-}
-
-export const SECRET_CHANGE_EVENT = "wardrobe-secret-change";
-
-export function storedSecret() {
-  try { return localStorage.getItem(SECRET_KEY) || ""; } catch { return ""; }
-}
-
-// The gallery listens for this so it can switch between the editor and the read-only view.
-function storeSecret(secret) {
-  try {
-    if (secret) localStorage.setItem(SECRET_KEY, secret);
-    else localStorage.removeItem(SECRET_KEY);
-  } catch {}
-  window.dispatchEvent(new Event(SECRET_CHANGE_EVENT));
-}
-
-export function importAuthHeaders() {
-  const secret = storedSecret();
-  return secret ? { Authorization: `Bearer ${secret}` } : {};
-}
-
-async function api(path, options) {
-  const response = await fetch(path, {
-    ...options,
-    headers: { "Content-Type": "application/json", ...importAuthHeaders(), ...(options?.headers || {}) },
-  });
-  const value = await response.json().catch(() => ({}));
-  if (response.status === 401) storeSecret("");
-  if (!response.ok) throw new Error(value.error || "The import job could not be updated.");
-  return value;
-}
-
-function SecretForm({ onSave }) {
-  const [value, setValue] = useState("");
-  return (
-    <form className="import-secret" onSubmit={(event) => { event.preventDefault(); if (value.trim()) onSave(value.trim()); }}>
-      <div className="import-field"><label htmlFor="import-secret">Import secret</label><input id="import-secret" type="password" autoComplete="current-password" value={value} onChange={(event) => setValue(event.target.value)} /></div>
-      <button className="import-button import-button--primary" type="submit" disabled={!value.trim()}>Save</button>
-    </form>
-  );
 }
 
 function deriveStatus(job) {
@@ -191,7 +149,7 @@ function CleanupEditor({ job, tolerance, setTolerance, busy, onPreview, onAccept
   );
 }
 
-export function WardrobeImportFlow({ onGarmentApproved }) {
+export function WardrobeImportFlow({ setup, onGarmentApproved }) {
   const inputRef = useRef(null);
   const [jobs, setJobs] = useState([]);
   const [drafts, setDrafts] = useState({});
@@ -203,26 +161,20 @@ export function WardrobeImportFlow({ onGarmentApproved }) {
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState(null);
-  const [setup, setSetup] = useState(null);
   const [uploading, setUploading] = useState(0);
   const [pendingBatch, setPendingBatch] = useState(null);
   const pendingPreviews = useMemo(() => pendingBatch?.map((file) => URL.createObjectURL(file)) || [], [pendingBatch]);
   useEffect(() => () => pendingPreviews.forEach((preview) => URL.revokeObjectURL(preview)), [pendingPreviews]);
 
-  const loadConfig = useCallback(() => {
-    api(CONFIG_API).then(setSetup).catch((requestError) => setSetup({ ready: false, error: requestError.message }));
-  }, []);
-
   useEffect(() => {
-    loadConfig();
     api(API)
       .then((storedJobs) => {
         const visibleJobs = storedJobs.filter((job) => job.status !== "complete" && job.stages?.crop?.status !== "rejected" && job.stages?.garment?.status !== "rejected");
         setJobs(visibleJobs);
         setDrafts(Object.fromEntries(visibleJobs.map((job) => [job.id, defaultDraft(job)])));
       })
-      .catch(() => {});
-  }, [loadConfig]);
+      .catch((err) => setError(err.message));
+  }, []);
 
   const refresh = useCallback(async (id) => {
     try {
@@ -262,7 +214,7 @@ export function WardrobeImportFlow({ onGarmentApproved }) {
   }, []);
 
   const submitFiles = useCallback((files) => {
-    if (!setup?.ready || (setup.requiresSecret && !storedSecret())) { setOpen(true); return; }
+    if (!setup.ready) { setOpen(true); return; }
     const images = [...files].filter((file) => file.type.startsWith("image/"));
     if (!images.length) return;
     setDragging(false); setError(""); setNotice(null);
@@ -339,7 +291,6 @@ export function WardrobeImportFlow({ onGarmentApproved }) {
 
   const active = jobs[jobs.length - 1];
   const setupRequired = setup?.ready === false;
-  const needsSecret = Boolean(setup?.requiresSecret) && !storedSecret();
   const uploadStatus = uploading ? { tone: "processing", text: uploading === 1 ? "Detecting clothing" : `Detecting clothing in ${uploading} photos` } : null;
   const activeStatus = setupRequired ? { tone: "error", text: "Setup required" } : active ? deriveStatus(active) : uploadStatus || notice;
   const readyCount = jobs.filter((job) => deriveStatus(job).tone === "ready").length;
@@ -361,13 +312,12 @@ export function WardrobeImportFlow({ onGarmentApproved }) {
       <input ref={inputRef} type="file" accept="image/*" multiple hidden disabled={!setup?.ready} onChange={(event) => { submitFiles(event.target.files); event.target.value = ""; }} />
       <div className="import-drop-overlay" data-active={dragging && !setupRequired} aria-hidden={!dragging || setupRequired}><div className="import-drop-target is-over"><UploadSimple size={34} weight="light" /><h2>Drop clothing images</h2><p>A single garment or a photo of a full outfit works. Your wardrobe stays exactly where you left it.</p></div></div>
       <aside className={`import-tray${hasImportActivity ? " is-expanded" : ""}`} aria-label="Wardrobe imports">
-        <button className="import-tray__button" type="button" onClick={() => setupRequired || needsSecret || hasImportActivity ? setOpen(true) : inputRef.current?.click()} aria-label={setupRequired ? "Open setup instructions" : hasImportActivity ? "Open import progress" : "Add clothes"}>{activeStatus?.tone === "processing" ? <SpinnerGap size={19} className="import-spinner" /> : activeStatus?.tone === "error" ? <WarningCircle size={19} /> : readyCount ? <span>{readyCount}</span> : notice ? <X size={18} /> : <Plus size={19} />}</button>
+        <button className="import-tray__button" type="button" onClick={() => setupRequired || hasImportActivity ? setOpen(true) : inputRef.current?.click()} aria-label={setupRequired ? "Open setup instructions" : hasImportActivity ? "Open import progress" : "Add clothes"}>{activeStatus?.tone === "processing" ? <SpinnerGap size={19} className="import-spinner" /> : activeStatus?.tone === "error" ? <WarningCircle size={19} /> : readyCount ? <span>{readyCount}</span> : notice ? <X size={18} /> : <Plus size={19} />}</button>
         <div className="import-tray__actions">{active && <img className="import-tray__preview" src={active.stages?.garment?.assetUrl || active.stages?.garment?.failedAssetUrl || active.stages?.crop?.assetUrl || active.originalAssetUrl} alt="" />}<span className="import-tray__label">{activeStatus?.text || "Add clothes"}</span>{!setupRequired && <button className="import-icon-button" type="button" onClick={() => inputRef.current?.click()} aria-label="Choose images"><UploadSimple size={17} /></button>}</div>
       </aside>
       <div className="import-popover-backdrop" data-open={open} onMouseDown={(event) => event.target === event.currentTarget && close()}>
         <section className="import-popover" role="dialog" aria-modal="true" aria-labelledby="import-title">
           <header className="import-popover__header"><div><p className="import-popover__eyebrow">Wardrobe import</p><h2 className="import-popover__title" id="import-title">{pendingBatch ? `${pendingBatch.length} photos selected` : readyCount ? `${readyCount} ready for review` : activeStatus?.tone === "error" ? "Import needs attention" : jobs.length || uploading ? "Preparing new pieces" : notice?.text || "Add to your wardrobe"}</h2></div><button className="import-icon-button" type="button" onClick={close} aria-label="Close import progress"><X size={20} /></button></header>
-          {needsSecret && !setupRequired && <SecretForm onSave={(secret) => { storeSecret(secret); setError(""); loadConfig(); }} />}
           {pendingBatch ? (
             <>
               <ul className="import-angles import-angles--batch">{pendingPreviews.map((preview, index) => <li key={preview}><img src={preview} alt="" /><button className="import-angle-remove" type="button" onClick={() => dropPhoto(index)} aria-label={`Remove photo ${index + 1}`}><X size={12} weight="bold" /></button></li>)}</ul>
@@ -377,7 +327,7 @@ export function WardrobeImportFlow({ onGarmentApproved }) {
                 <button className="import-button import-button--primary" type="button" disabled={pendingBatch.length > MAX_ANGLES} onClick={() => uploadImages(pendingBatch, "angles")}>One piece, several angles</button>
               </div>
             </>
-          ) : !jobs.length ? setupRequired ? <div className="import-drop-target import-setup-warning"><WarningCircle size={30} /><h2>Setup required</h2>{setup.setupMessage ? <p>{setup.setupMessage}</p> : <p>Add your OpenAI API key to <code>.env</code> and a PNG reference photo of yourself at <code>{setup.modelReference || "data/model-reference.png"}</code>, then restart the app.</p>}</div> : uploading ? <div className="import-progress is-indeterminate"><div className="import-progress__meta"><span>{uploadStatus.text}</span><span>{uploading} {uploading === 1 ? "photo" : "photos"}</span></div><div className="import-progress__track"><div className="import-progress__bar" /></div></div> : <div className="import-drop-target"><UploadSimple size={28} /><h2>{notice ? "Try another image" : "Choose or paste an image"}</h2><p>{notice?.detail || "We’ll isolate each clothing item, suggest its details, and hold everything for your approval."}</p><button className="import-button import-button--primary" disabled={!setup?.ready || needsSecret} onClick={() => { setNotice(null); inputRef.current?.click(); }}>Choose images</button></div> : (
+          ) : !jobs.length ? setupRequired ? <div className="import-drop-target import-setup-warning"><WarningCircle size={30} /><h2>Setup required</h2>{setup.setupMessage ? <p>{setup.setupMessage}</p> : <p>Add your OpenAI API key to <code>.env</code> and a PNG reference photo of yourself at <code>{setup.modelReference || "data/model-reference.png"}</code>, then restart the app.</p>}</div> : uploading ? <div className="import-progress is-indeterminate"><div className="import-progress__meta"><span>{uploadStatus.text}</span><span>{uploading} {uploading === 1 ? "photo" : "photos"}</span></div><div className="import-progress__track"><div className="import-progress__bar" /></div></div> : <div className="import-drop-target"><UploadSimple size={28} /><h2>{notice ? "Try another image" : "Choose or paste an image"}</h2><p>{notice?.detail || "We’ll isolate each clothing item, suggest its details, and hold everything for your approval."}</p><button className="import-button import-button--primary" disabled={!setup.ready} onClick={() => { setNotice(null); inputRef.current?.click(); }}>Choose images</button></div> : (
             <>
               <div className={`import-progress${activeStatus?.tone !== "processing" ? " is-reviewing" : progress < 100 ? " is-indeterminate" : ""}`}><div className="import-progress__meta"><span>{activeStatus?.text}</span><span>{jobs.length} {jobs.length === 1 ? "item" : "items"}</span></div>{activeStatus?.tone === "processing" && <div className="import-progress__track"><div className="import-progress__bar" style={{ "--import-progress": `${progress}%` }} /></div>}</div>
               {reviewJob && reviewStage ? <ReviewEditor job={reviewJob} stage={reviewStage} draft={drafts[reviewJob.id] || defaultDraft(reviewJob)} setDraft={(draft) => setDrafts((current) => ({ ...current, [reviewJob.id]: draft }))} regenPrompt={regenerationPrompts[`${reviewJob.id}:${reviewStage}`] || ""} setRegenPrompt={(prompt) => setRegenerationPrompts((current) => ({ ...current, [`${reviewJob.id}:${reviewStage}`]: prompt }))} busy={busyId === reviewJob.id} onAction={(action, prompt) => perform(reviewJob, reviewStage, action, prompt)} /> : reviewJob && hasCleanupFailure(reviewJob) ? <CleanupEditor job={reviewJob} tolerance={cleanupTolerances[reviewJob.id] ?? reviewJob.stages.garment.cleanupTolerance ?? 46} setTolerance={(tolerance) => setCleanupTolerances((current) => ({ ...current, [reviewJob.id]: tolerance }))} busy={busyId === reviewJob.id} onPreview={(tolerance) => performCleanup(reviewJob, "preview", tolerance)} onAccept={() => performCleanup(reviewJob, "accept")} /> : null}

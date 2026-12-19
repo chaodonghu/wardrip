@@ -9,7 +9,8 @@ function toRequest(req) {
     if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
   }
   const hasBody = !["GET", "HEAD"].includes(req.method);
-  return new Request(`http://${req.headers.host || "localhost"}${req.url}`, {
+  const protocol = req.socket.encrypted ? "https" : "http";
+  return new Request(`${protocol}://${req.headers.host || "localhost"}${req.url}`, {
     method: req.method,
     headers,
     body: hasBody ? Readable.toWeb(req) : undefined,
@@ -19,7 +20,11 @@ function toRequest(req) {
 
 async function sendResponse(res, response) {
   res.statusCode = response.status;
-  response.headers.forEach((value, name) => res.setHeader(name, value));
+  response.headers.forEach((value, name) => {
+    if (name !== "set-cookie") res.setHeader(name, value);
+  });
+  const cookies = response.headers.getSetCookie();
+  if (cookies.length) res.setHeader("Set-Cookie", cookies);
   res.end(Buffer.from(await response.arrayBuffer()));
 }
 
@@ -28,6 +33,10 @@ export function wardrobeImportApi(options = {}) {
   const setting = (name, fallback = "") => options.env?.[name] || process.env[name] || fallback;
 
   async function handler(req, res, next) {
+    // Google Identity Services recommends this policy for pages served over HTTP on localhost.
+    if (!req.socket.encrypted && /^localhost(?::\d+)?$/i.test(req.headers.host) && req.headers.accept?.includes("text/html")) {
+      res.setHeader("Referrer-Policy", "no-referrer-when-downgrade");
+    }
     if (!req.url.startsWith("/api/import/")) return next();
     try {
       await sendResponse(res, await api.handle(toRequest(req)));

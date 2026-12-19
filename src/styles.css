@@ -45,12 +45,22 @@ button { font: inherit; }
 .gallery-rail {
   position: sticky;
   top: 0;
-  max-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  height: 100dvh;
   overflow-y: auto;
   padding: 60px 8px 40px 56px;
   scrollbar-width: none;
 }
 .gallery-rail::-webkit-scrollbar { display: none; }
+
+.gallery-account { margin-top: 24px; }
+.gallery-account:empty { display: none; }
+/* Keep Sign out clear of the expandable import tray. */
+@media (min-width: 861px) {
+  .gallery-account.is-signed-in { margin-bottom: 40px; }
+}
 
 .gallery-main { min-width: 0; }
 
@@ -994,8 +1004,16 @@ button { font: inherit; }
 
 @media (max-width: 860px) {
   .gallery-pane { grid-template-columns: minmax(0, 1fr); }
-  .gallery-rail { position: static; max-height: none; padding: 38px 24px 0; }
-  .category-nav { flex-direction: row; align-items: center; gap: 0 22px; margin: 26px 0 0; overflow-x: auto; scrollbar-width: none; }
+  .gallery-rail {
+    position: static;
+    height: auto;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    align-items: center;
+    padding: 38px 24px 0;
+  }
+  .gallery-account { grid-area: 1 / 2; margin: 0 0 0 20px; max-width: 120px; }
+  .category-nav { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 0 22px; margin: 26px 0 0; overflow-x: auto; scrollbar-width: none; }
   .category-nav::-webkit-scrollbar { display: none; }
   .category-nav button { flex: 0 0 auto; padding: 8px 0; font-size: 11px; white-space: nowrap; }
   .gallery-grid {
