@@ -11,7 +11,6 @@ const PARTS = [
   ["accessories_up", "Accessories"],
   ["shoes", "Shoes"],
 ];
-const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 // Vercel rejects request bodies over 4.5 MB, so photos shrink before upload and an angle batch splits that budget.
 const UPLOAD_LIMITS = {
   single: { maxEdge: 2048, passthroughBytes: 1.5 * 1024 * 1024 },
@@ -26,7 +25,7 @@ const readDataUrl = (file) => new Promise((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 
-async function fileToDataUrl(file, { maxEdge, passthroughBytes }) {
+export async function fileToDataUrl(file, { maxEdge, passthroughBytes } = UPLOAD_LIMITS.single) {
   const bitmap = await createImageBitmap(file).catch(() => null);
   if (!bitmap) return readDataUrl(file);
   const longEdge = Math.max(bitmap.width, bitmap.height);
@@ -74,17 +73,12 @@ function defaultDraft(job) {
   return {
     name: metadata.name || "New piece",
     part: metadata.part || "upperbody",
-    color: metadata.color || "#d8d0c2",
-    secondaryColor: metadata.secondaryColor || "",
-    tags: Array.isArray(metadata.tags) ? metadata.tags.join(", ") : (metadata.tags || ""),
   };
 }
 
 function ReviewEditor({ job, stage, draft, setDraft, regenPrompt, setRegenPrompt, busy, onAction }) {
   const asset = job.stages[stage]?.assetUrl;
   const isCrop = stage === "crop";
-  const primaryValid = HEX_COLOR.test(draft.color);
-  const secondaryValid = !draft.secondaryColor || HEX_COLOR.test(draft.secondaryColor);
   return (
     <div className="import-editor">
       <div className="import-editor__media">
@@ -97,9 +91,7 @@ function ReviewEditor({ job, stage, draft, setDraft, regenPrompt, setRegenPrompt
           <>
             <div className="import-field"><label htmlFor={`name-${job.id}`}>Name</label><input id={`name-${job.id}`} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></div>
             <div className="import-field"><label htmlFor={`part-${job.id}`}>Category</label><select id={`part-${job.id}`} value={draft.part} onChange={(event) => setDraft({ ...draft, part: event.target.value })}>{PARTS.map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></div>
-            <div className="import-field"><label htmlFor={`primary-${job.id}`}>Primary color</label><div className="import-color-row"><input id={`primary-${job.id}`} type="color" value={primaryValid ? draft.color : "#000000"} onChange={(event) => setDraft({ ...draft, color: event.target.value })} /><input aria-label="Primary color hex" aria-invalid={!primaryValid} value={draft.color} onChange={(event) => setDraft({ ...draft, color: event.target.value })} /></div>{!primaryValid && <small className="import-field-error">Use a six-digit hex color, such as #d8d0c2.</small>}</div>
-            <div className="import-field"><label htmlFor={`secondary-${job.id}`}>Secondary color <span>optional</span></label><input id={`secondary-${job.id}`} type="text" aria-invalid={!secondaryValid} placeholder="#hex or leave blank" value={draft.secondaryColor} onChange={(event) => setDraft({ ...draft, secondaryColor: event.target.value })} />{!secondaryValid && <small className="import-field-error">Use a six-digit hex color or leave this empty.</small>}</div>
-            <div className="import-field"><label htmlFor={`tags-${job.id}`}>Details</label><input id={`tags-${job.id}`} value={draft.tags} placeholder="casual, cotton, striped" onChange={(event) => setDraft({ ...draft, tags: event.target.value })} /></div>
+            {job.productUrl && <a className="import-card__detail" href={job.productUrl} target="_blank" rel="noreferrer">Check product source</a>}
             <p className="import-card__detail">Approving saves the piece to your wardrobe and starts its 360 view.</p>
           </>
         )}
@@ -110,7 +102,7 @@ function ReviewEditor({ job, stage, draft, setDraft, regenPrompt, setRegenPrompt
         <div className="import-actions">
           <button className="import-button" disabled={busy} onClick={() => onAction("reject")}><Trash size={14} /> Reject</button>
           {!isCrop && <button className="import-button" disabled={busy} onClick={() => onAction("regenerate", regenPrompt)}><ArrowCounterClockwise size={14} /> Regenerate</button>}
-          <button className="import-button import-button--primary" disabled={busy || (!isCrop && (!draft.name.trim() || !primaryValid || !secondaryValid))} onClick={() => onAction("approve")}><Check size={14} weight="bold" /> {isCrop ? "Use crop" : "Approve"}</button>
+          <button className="import-button import-button--primary" disabled={busy || (!isCrop && !draft.name.trim())} onClick={() => onAction("approve")}><Check size={14} weight="bold" /> {isCrop ? "Use crop" : "Approve"}</button>
         </div>
       </div>
     </div>
@@ -245,9 +237,9 @@ export function WardrobeImportFlow({ setup, onGarmentApproved }) {
     setBusyId(job.id); setError("");
     try {
       if (stage === "garment" && action === "approve") {
-        const draft = drafts[job.id];
-        const metadata = { ...draft, secondaryColor: draft.secondaryColor || null, tags: draft.tags.split(",").map((tag) => tag.trim()).filter(Boolean) };
-        await api(`${API}/${job.id}/metadata`, { method: "PATCH", body: JSON.stringify({ metadata }) });
+        const { metadata } = await api(`${API}/${job.id}/metadata`, {
+          method: "PATCH", body: JSON.stringify({ metadata: drafts[job.id] }),
+        });
         await api(`${API}/${job.id}/stages/garment/approve`, { method: "POST" });
         const garmentPath = `/api/import/library/import-${job.id}-garment.png`;
         // The server starts the 360 view on approval. Polling replaces this with the stored state.
@@ -327,7 +319,7 @@ export function WardrobeImportFlow({ setup, onGarmentApproved }) {
                 <button className="import-button import-button--primary" type="button" disabled={pendingBatch.length > MAX_ANGLES} onClick={() => uploadImages(pendingBatch, "angles")}>One piece, several angles</button>
               </div>
             </>
-          ) : !jobs.length ? setupRequired ? <div className="import-drop-target import-setup-warning"><WarningCircle size={30} /><h2>Setup required</h2>{setup.setupMessage ? <p>{setup.setupMessage}</p> : <p>Add your OpenAI API key to <code>.env</code> and a PNG reference photo of yourself at <code>{setup.modelReference || "data/model-reference.png"}</code>, then restart the app.</p>}</div> : uploading ? <div className="import-progress is-indeterminate"><div className="import-progress__meta"><span>{uploadStatus.text}</span><span>{uploading} {uploading === 1 ? "photo" : "photos"}</span></div><div className="import-progress__track"><div className="import-progress__bar" /></div></div> : <div className="import-drop-target"><UploadSimple size={28} /><h2>{notice ? "Try another image" : "Choose or paste an image"}</h2><p>{notice?.detail || "We’ll isolate each clothing item, suggest its details, and hold everything for your approval."}</p><button className="import-button import-button--primary" disabled={!setup.ready} onClick={() => { setNotice(null); inputRef.current?.click(); }}>Choose images</button></div> : (
+          ) : !jobs.length ? setupRequired ? <div className="import-drop-target import-setup-warning"><WarningCircle size={30} /><h2>Setup required</h2>{setup.setupMessage ? <p>{setup.setupMessage}</p> : <p>Add your OpenAI API key to <code>.env</code> and a PNG reference photo of yourself at <code>{setup.modelReference || "data/model-reference.png"}</code>, then restart the app.</p>}</div> : uploading ? <div className="import-progress is-indeterminate"><div className="import-progress__meta"><span>{uploadStatus.text}</span><span>{uploading} {uploading === 1 ? "photo" : "photos"}</span></div><div className="import-progress__track"><div className="import-progress__bar" /></div></div> : <div className="import-drop-target"><UploadSimple size={28} /><h2>{notice ? "Try another image" : "Choose or paste an image"}</h2><p>{notice?.detail || "We’ll suggest a name and category for each piece. You can review them before saving."}</p><button className="import-button import-button--primary" disabled={!setup.ready} onClick={() => { setNotice(null); inputRef.current?.click(); }}>Choose images</button></div> : (
             <>
               <div className={`import-progress${activeStatus?.tone !== "processing" ? " is-reviewing" : progress < 100 ? " is-indeterminate" : ""}`}><div className="import-progress__meta"><span>{activeStatus?.text}</span><span>{jobs.length} {jobs.length === 1 ? "item" : "items"}</span></div>{activeStatus?.tone === "processing" && <div className="import-progress__track"><div className="import-progress__bar" style={{ "--import-progress": `${progress}%` }} /></div>}</div>
               {reviewJob && reviewStage ? <ReviewEditor job={reviewJob} stage={reviewStage} draft={drafts[reviewJob.id] || defaultDraft(reviewJob)} setDraft={(draft) => setDrafts((current) => ({ ...current, [reviewJob.id]: draft }))} regenPrompt={regenerationPrompts[`${reviewJob.id}:${reviewStage}`] || ""} setRegenPrompt={(prompt) => setRegenerationPrompts((current) => ({ ...current, [`${reviewJob.id}:${reviewStage}`]: prompt }))} busy={busyId === reviewJob.id} onAction={(action, prompt) => perform(reviewJob, reviewStage, action, prompt)} /> : reviewJob && hasCleanupFailure(reviewJob) ? <CleanupEditor job={reviewJob} tolerance={cleanupTolerances[reviewJob.id] ?? reviewJob.stages.garment.cleanupTolerance ?? 46} setTolerance={(tolerance) => setCleanupTolerances((current) => ({ ...current, [reviewJob.id]: tolerance }))} busy={busyId === reviewJob.id} onPreview={(tolerance) => performCleanup(reviewJob, "preview", tolerance)} onAccept={() => performCleanup(reviewJob, "accept")} /> : null}

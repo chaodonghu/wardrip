@@ -11,11 +11,11 @@ A personal wardrobe gallery. Photograph a piece, get a clean cutout and a 360 sp
 
 ![Drip gallery with twelve pieces, categories and search in a left rail](docs/screenshots/gallery.png)
 
-![Item viewer with the 360 spin, the looks the piece is part of and the pieces it is worn with](docs/screenshots/editor.png)
+![Piece viewer with the 360 spin, product cutout, name and category](docs/screenshots/editor.png)
 
 ## What it does
 
-- Detects the garment in a photo, looks up the real product name with web search when the brand or design gives it away, and suggests category, colors, and details
+- Suggests a name and category from the uploaded photos and checks product matches against web sources
 - Extracts a clean cutout on a transparent background
 - Takes several photos of one piece as angles of the same garment
 - Generates an eight view 360 spin of you wearing the piece, with a generic face in place of yours. Drag or use the arrow keys to turn it
@@ -57,13 +57,19 @@ Open the import panel and choose one or more photos.
 
 - One photo imports as one piece.
 - Several photos ask whether they are one piece from several angles or separate pieces. One piece takes up to four angles. Remove photos from the selection to get under the limit.
-- Each import pauses for review: confirm the crop, then the cutout and its details. The cutout can be regenerated with a note.
+- Confirm the crop first, then review the cutout, name and category. You can regenerate the cutout with a note.
 - Approving the cutout saves the piece and starts the 360 spin. You can regenerate it from the item viewer.
 - OpenAI refuses to redraw some licensed characters and logos, even on clothing you own. A piece with that artwork fails at the cutout step with a message saying so, and the only option is to remove it from the queue.
 
-Everything lives in `data/` when running locally: `library.json`, originals, jobs, and generated images.
+Local imports use `data/`. When you approve the cutout, the app saves the piece and removes the import job and its original photos.
 
 Generation runs on the server. Closing the import panel, or the tab, does not stop it. A step that needs your approval waits until you come back.
+
+## Finding a product name
+
+For a new piece, put the full garment first and include a clear label or style code as another angle. WarDrip checks all the photos together. If a search turns up a matching product page, use **Check product source** to compare it with your item. Similar styles can share a logo, so check the model before approving.
+
+For a saved piece, sign in, open the piece and expand **Find product name**. The generated cutout alone can suggest a description. Add an original photo or label to search for a specific model. Choose **Suggest name**, review the result, then choose **Use name** and **Save**. Each lookup uses one AI request and leaves the cutout and spin intact.
 
 ## Looks
 
@@ -98,7 +104,9 @@ Locally, outfits are saved to `data/imported/outfits.json`, beside their frames.
 
 ## Sharing
 
-Anyone with the URL sees the gallery, the outfits, the spins and each piece's name, category, colors and details, with nothing to click but Close. Filters live in the URL, so `/?type=shoes&q=pollex` opens that exact view for whoever receives it. Opening a piece adds `piece=<id>` to the URL, and Copy link under the spin puts that link on the clipboard. Outfits work the same way with `outfit=<id>`. On Vercel the link previews with the name and the front view of the spin when pasted into a chat.
+The piece viewer shows the spin, product cutout, name and category. WarDrip still uses the colors for image processing and the tags for search and outfit matching.
+
+Filters live in the URL, so `/?type=shoes&q=pollex` opens that exact view for whoever receives it. Opening a piece adds `piece=<id>` to the URL, and **Copy link** under the spin puts that link on the clipboard. Outfits work the same way with `outfit=<id>`. On Vercel the link previews with the name and the front view of the spin when pasted into a chat.
 
 Visitors can open saved pieces and outfits. The server requires an owner session to read the import queue, view source photos and make changes.
 
@@ -119,7 +127,7 @@ Visitors can open saved pieces and outfits. The server requires an owner session
 | `WARDROBE_DATA_DIR` | `data` |
 | `GOOGLE_CLIENT_ID` | Unset. Web client ID for Google sign-in |
 | `WARDROBE_OWNER_EMAIL` | Unset. The single account allowed to edit |
-| `WARDROBE_DAILY_LIMIT` | `60` AI requests per UTC day. Each detection, cutout and spin counts separately, including failed attempts and manual retries. Set to `0` to pause paid work. |
+| `WARDROBE_DAILY_LIMIT` | `60` AI requests per UTC day. Each detection, product lookup, cutout and spin counts separately, including failed attempts and manual retries. Set to `0` to pause paid work. |
 | `WARDROBE_STORAGE` | Unset, which uses `data/`. Set `blob` to use Vercel Blob |
 | `BLOB_READ_WRITE_TOKEN` | Written to `.env.local` by `vercel env pull` |
 
