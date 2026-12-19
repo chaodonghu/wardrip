@@ -27,7 +27,7 @@ export function isHeadwear(record = {}) {
 }
 
 // The sheet is keyed like garments are, so the frames sit on whatever surface the viewer gives them.
-const sheetLayout = (chromaKey) => `Eight full-body views of the same person, same relaxed natural standing pose with arms at the sides, head level and a calm neutral expression, same lighting, same scale, evenly spaced at 45 degree steps: front, front-left, left, back-left, back, back-right, right, front-right. Arrange them in two rows of four on a perfectly flat, absolutely uniform solid ${chromaKey} chroma-key background, edge to edge, with thin even gaps of the same ${chromaKey} color between the views. No floor, no shadows, no dividing lines, no text or labels.`;
+const sheetLayout = (chromaKey) => `Eight full-body views of the same person, same relaxed natural standing pose with arms at the sides, head level and a calm neutral expression, same lighting, same scale, evenly spaced at 45 degree steps: front, front-left, left, back-left, back, back-right, right, front-right. Arrange them in two rows of four on a perfectly flat, absolutely uniform solid ${chromaKey} chroma-key background, edge to edge. Keep the entire figure from the top of the hair or hat through the soles of the shoes inside each cell, with a clear margin of ${chromaKey} on every side. No floor, no shadows, no dividing lines, no text or labels.`;
 const MODEL_GUIDANCE = "Use Image 1 only for the person's build, height, skin tone and proportions. Give the figure a neutral, generic face with no resemblance to Image 1. Leave out clothing and accessories from Image 1 in every view. Include a bag, backpack or its straps only when part of a selected item shown in the garment images.";
 // Keep headwear from the model photo out of the spin unless the selected piece is headwear.
 const BARE_HEAD = "The person wears no hat or beanie; they have a medium-length flow haircut with natural dark hair.";
@@ -425,64 +425,61 @@ async function verifyNoChromaSpill(bytes, key) {
   return { contaminatedPixels, maxSpill };
 }
 
-// The model draws light gutters between views, often several pixels off the exact cell edges, so cut at the gutters it drew.
-function gutters(profile, parts) {
-  const reach = Math.round(profile.length * 0.06);
-  return Array.from({ length: parts - 1 }, (_, index) => {
-    const expected = Math.round((profile.length * (index + 1)) / parts);
-    const window = profile.slice(expected - reach, expected + reach);
-    const median = [...window].sort((a, b) => a - b)[Math.floor(window.length / 2)];
-    const bright = window.flatMap((value, offset) => value - median > 20 ? [expected - reach + offset] : []);
-    return bright.length ? { start: bright[0], end: bright.at(-1) + 1 } : { start: expected, end: expected };
-  });
-}
-
-// Every frame gets the same size, centered in its cell, so the figure does not jump while spinning.
-function cellSpans(profile, parts) {
-  const bounds = gutters(profile, parts);
-  const cells = Array.from({ length: parts }, (_, index) => ({
-    start: index === 0 ? 0 : bounds[index - 1].end,
-    end: index === parts - 1 ? profile.length : bounds[index].start,
-  }));
-  const size = Math.floor(Math.min(...cells.map((cell) => cell.end - cell.start)) * 0.98);
-  return cells.map((cell) => ({ start: cell.start + Math.floor((cell.end - cell.start - size) / 2), size }));
-}
-
-// Row-major order matches the view order in the prompt.
-export async function sliceTurnaround(sheet) {
-  const { data, info } = await sharp(sheet).removeAlpha().greyscale().raw().toBuffer({ resolveWithObject: true });
-  const columnLight = new Float64Array(info.width);
-  const rowLight = new Float64Array(info.height);
-  for (let y = 0; y < info.height; y += 1) {
-    for (let x = 0; x < info.width; x += 1) {
-      const value = data[(y * info.width + x) * info.channels];
-      columnLight[x] += value / info.height;
-      rowLight[y] += value / info.width;
+// Split between the two emptiest adjacent lines near each grid boundary. Prefer the
+// nominal split on ties. A bright shoe or a thin strand of hair still has opacity.
+function cellSpans(opacity, parts) {
+  const size = opacity.length / parts;
+  const coverage = (i) => opacity[i - 1] + opacity[i];
+  const cuts = [0];
+  for (let i = 1; i < parts; i++) {
+    const center = Math.round(i * size);
+    let cut = center;
+    for (let offset = 1; offset <= size / 4 && coverage(cut); offset++) {
+      if (coverage(center - offset) < coverage(cut)) cut = center - offset;
+      if (coverage(center + offset) < coverage(cut)) cut = center + offset;
     }
+    cuts.push(cut);
   }
-  const columns = cellSpans([...columnLight], TURNAROUND_COLUMNS);
-  const rows = cellSpans([...rowLight], TURNAROUND_ROWS);
+  cuts.push(opacity.length);
+  return cuts.slice(0, -1).map((start, i) => ({ start, size: cuts[i + 1] - start }));
+}
+
+// Remove the background before looking for gaps. The space between feet and
+// heads can shift independently in each column. Keep every pixel of every cell.
+export async function sliceTurnaround(sheet, chromaKey) {
+  const bytes = chromaKey ? (await processChromaBackground(sheet, chromaKey, { frame: false })).bytes : sheet;
+  const { data, info } = await sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const columnOpacity = new Uint32Array(info.width);
+  for (let pixel = 0; pixel < info.width * info.height; pixel++) {
+    columnOpacity[pixel % info.width] += data[pixel * 4 + 3];
+  }
   const frames = [];
-  for (const row of rows) {
-    for (const column of columns) {
-      frames.push(await sharp(sheet).extract({ left: column.start, top: row.start, width: column.size, height: row.size }).png().toBuffer());
+  for (const [col, column] of cellSpans(columnOpacity, TURNAROUND_COLUMNS).entries()) {
+    const rowOpacity = new Uint32Array(info.height);
+    for (let y = 0; y < info.height; y++) {
+      for (let x = column.start; x < column.start + column.size; x++) {
+        rowOpacity[y] += data[(y * info.width + x) * 4 + 3];
+      }
+    }
+    for (const [index, row] of cellSpans(rowOpacity, TURNAROUND_ROWS).entries()) {
+      frames[index * TURNAROUND_COLUMNS + col] = await sharp(data, { raw: info })
+        .extract({ left: column.start, top: row.start, width: column.size, height: row.size }).png().toBuffer();
     }
   }
   return frames;
 }
 
-// The model draws each view at a slightly different size and position, so the figure jumps while spinning.
-// Every keyed frame is scaled to one height and set on one baseline, centered in a canvas of the sliced size.
+// Use the nominal cell size for every view, with one baseline and room above the hair and below the soles.
 export async function stabilizeTurnaround(frames) {
   const figures = await Promise.all(frames.map(async (bytes) => {
     const { data, info } = await sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     return { bytes, info, bounds: alphaBounds(data, info) };
   }));
   if (figures.some((figure) => !figure.bounds)) return frames;
-  const width = Math.min(...figures.map((figure) => figure.info.width));
-  const height = Math.min(...figures.map((figure) => figure.info.height));
+  const width = Math.round(figures.reduce((sum, f) => sum + f.info.width, 0) / figures.length);
+  const height = Math.round(figures.reduce((sum, f) => sum + f.info.height, 0) / figures.length);
   const heights = figures.map((figure) => figure.bounds.height).sort((a, b) => a - b);
-  const targetHeight = Math.min(heights[Math.floor(heights.length / 2)], Math.round(height * 0.96));
+  const targetHeight = Math.min(heights[Math.floor(heights.length / 2)], Math.round(height * 0.92));
   const baseline = Math.round((height + targetHeight) / 2);
   return Promise.all(figures.map(async ({ bytes, bounds }) => {
     const scale = Math.min(targetHeight / bounds.height, (width * 0.96) / bounds.width);
@@ -866,8 +863,7 @@ export function createImportApi({ storage, setting, background, googleKeys }) {
           images: [{ data: model.data, mime: "image/png", name: "model.png" }, ...garments],
           prompt: prompt(chromaKey),
         });
-        const keyed = await Promise.all((await sliceTurnaround(sheet)).map(async (frame) => (await processChromaBackground(frame, chromaKey, { frame: false })).bytes));
-        const frames = await stabilizeTurnaround(keyed);
+        const frames = await stabilizeTurnaround(await sliceTurnaround(sheet, chromaKey));
         const names = turnaroundFiles(itemId);
         const [sheetName, ...frameNames] = names;
         await Promise.all([sheet, ...frames].map((bytes, index) => storage.writeBytes(`library/${names[index]}`, bytes, "image/png")));
