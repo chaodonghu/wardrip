@@ -14,7 +14,7 @@ A personal wardrobe gallery. Photograph a garment, check its suggested name and 
 ## What it does
 
 - **Identify a piece.** Upload up to four views of the same garment, including a label. WarDrip reads the brand, suggests a category and can search the web for a matching product page.
-- **Review the cutout.** Edit the name and category. WarDrip keeps colors and detail tags searchable in the background.
+- **Save automatically.** Edit the name and category in your wardrobe. WarDrip keeps colors and detail tags searchable in the background.
 - **Try it on.** Drag or use the arrow keys to rotate the model. Each spin uses a reference photo for proportions and a generic face.
 - **Build looks.** Pair pieces from your wardrobe or see a garment with the other pieces from a saved outfit.
 - **Share a view.** Copy a link to a piece, outfit or filtered gallery. Visitors can browse. Only the signed-in owner can import, edit, generate or delete.
@@ -53,10 +53,9 @@ The gallery stays read-only when either setting is missing. For an existing inst
 1. Choose, drag in or paste a photo. A photo with several garments can produce a separate crop for each item.
 2. For multiple photos, select **Separate pieces** or **One piece**. For one piece, put the full garment first. Add up to three more angles, close-ups or label photos.
 3. WarDrip automatically crops each detected garment and starts generating its transparent cutout. Each cutout uses one AI request.
-4. Review the cutout, name and category. If a product page is available, choose **Check product source** to compare it with the garment. You can regenerate the cutout with a note.
-5. Choose **Approve** to save the piece and start its 360 spin. The app removes the import job and its original photos. Keep a copy of the label if you want to check the model again later.
+4. Successful cutouts appear in the wardrobe automatically and start a 360 spin. You can edit or delete a piece there. The app removes the import job and its original photos. Keep a copy of the label if you want to check the model again later.
 
-Generation continues on the server after you close the tab. Any step that needs your approval waits for you. If the image model blocks the artwork on a piece, the import panel explains the failure and lets you remove the job.
+Generation continues on the server after you close the tab. If the image model blocks the artwork on a piece, the import panel explains the failure and lets you remove the job.
 
 ## Finding a product name
 
