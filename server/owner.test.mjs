@@ -17,13 +17,13 @@ const jobId = "a580ee41-80fe-494a-8bb3-e01e1df48023";
 const asset = "/assets/" + jobId + "/original.png";
 const cookiePair = (response) => response.headers.getSetCookie()[0].split(";")[0];
 
-async function fixture(t, overrides = {}) {
+async function fixture(t, overrides = {}, background = () => assert.fail("Unexpected generation")) {
   const dataDir = await mkdtemp(path.join(tmpdir(), "wardrobe-test-"));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
   const storage = createFsStorage({ dataDir, modelReference: path.join(dataDir, "model.png") });
   const env = { GOOGLE_CLIENT_ID: clientId, WARDROBE_OWNER_EMAIL: email, ...overrides };
   const setting = (name, fallback = "") => env[name] || fallback;
-  const api = createImportApi({ storage, setting, googleKeys: publicKey, background: () => assert.fail("Unexpected generation") });
+  const api = createImportApi({ storage, setting, googleKeys: publicKey, background });
   function request(route, { method = "GET", cookie = "", headers, data } = {}) {
     return api.handle(new Request(origin + "/api/import" + route, {
       method,
@@ -156,7 +156,8 @@ test("renaming and recategorizing a piece keeps its search and generation data",
 });
 
 test("review and approval keep the classified colors and tags with a sourced product name", async (t) => {
-  const { request, storage, login } = await fixture(t, { OPENAI_API_KEY: "test", WARDROBE_DAILY_LIMIT: "1" });
+  const tasks = [];
+  const { request, storage, login } = await fixture(t, { OPENAI_API_KEY: "test", WARDROBE_DAILY_LIMIT: "1" }, (task) => tasks.push(task));
   await storage.writeBytes("models/example.png", Buffer.from("test model"));
   const cookie = cookiePair(await login());
   const image = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#141512" } }).png().toBuffer();
@@ -181,6 +182,12 @@ test("review and approval keep the classified colors and tags with a sourced pro
   const { jobs: [job] } = await upload.json();
   assert.equal(job.metadata.name, "Brand Cargo 42");
   assert.equal(job.productUrl, productUrl);
+  assert.equal(job.stages.crop.status, "approved");
+  assert.equal(job.stages.garment.status, "queued");
+  await Promise.all(tasks);
+  const limited = await storage.readJson("jobs/" + job.id + "/job.json");
+  assert.equal(limited.stages.garment.status, "failed");
+  assert.match(limited.stages.garment.error, /limit|daily/i);
   const route = "/jobs/" + job.id;
   const review = await request(route + "/metadata", {
     method: "PATCH", cookie,
@@ -263,7 +270,8 @@ test("product lookup is owner-only, counts once, and suggests a name without cha
 });
 
 test("a multi-angle import reads every image and drops unsourced model names", async (t) => {
-  const { request, login, storage } = await fixture(t, { OPENAI_API_KEY: "test" });
+  const tasks = [];
+  const { request, login, storage } = await fixture(t, { OPENAI_API_KEY: "test" }, (task) => tasks.push(task));
   await storage.writeBytes("models/example.png", Buffer.from("test model"));
   const cookie = cookiePair(await login());
   const urls = await Promise.all(["#141512", "#fafafa"].map(async (background) => {
@@ -272,6 +280,10 @@ test("a multi-angle import reads every image and drops unsourced model names", a
   }));
   const calls = [];
   t.mock.method(globalThis, "fetch", async (_, init) => {
+    if (JSON.parse(init.body).stream) {
+      const event = { type: "response.output_item.done", item: { type: "image_generation_call", result: urls[0].split(",")[1] } };
+      return new Response(`data: ${JSON.stringify(event)}\n\n`, { headers: { "Content-Type": "text/event-stream" } });
+    }
     calls.push(JSON.parse(init.body));
     return Response.json({
       output: [{ type: "web_search_call", action: { sources: [{ url: "https://brand.test/unrelated" }] } }],
@@ -285,6 +297,11 @@ test("a multi-angle import reads every image and drops unsourced model names", a
   const res = await request("/jobs", { method: "POST", cookie, data: { mode: "angles", imageDataUrls: urls } });
   assert.equal(res.status, 202);
   const { jobs } = await res.json();
+  assert.equal(tasks.length, 1);
+  await Promise.all(tasks);
+  const generated = await storage.readJson("jobs/" + jobs[0].id + "/job.json");
+  assert.equal(generated.stages.garment.attempts, 1);
+  assert.equal(generated.stages.garment.status, "review", generated.stages.garment.error);
   assert.equal(jobs[0].metadata.name, "Brand Cargo Pants");
   assert.equal(calls.length, 1);
   const inputs = calls[0].input[0].content.filter((part) => part.type === "input_image");

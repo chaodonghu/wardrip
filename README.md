@@ -52,7 +52,7 @@ The gallery stays read-only when either setting is missing. For an existing inst
 
 1. Choose, drag in or paste a photo. A photo with several garments can produce a separate crop for each item.
 2. For multiple photos, select **Separate pieces** or **One piece**. For one piece, put the full garment first. Add up to three more angles, close-ups or label photos.
-3. Check that the crop contains the whole garment and choose **Use crop**. WarDrip generates a transparent cutout.
+3. WarDrip automatically crops each detected garment and starts generating its transparent cutout. Each cutout uses one AI request.
 4. Review the cutout, name and category. If a product page is available, choose **Check product source** to compare it with the garment. You can regenerate the cutout with a note.
 5. Choose **Approve** to save the piece and start its 360 spin. The app removes the import job and its original photos. Keep a copy of the label if you want to check the model again later.
 

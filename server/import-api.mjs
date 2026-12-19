@@ -813,11 +813,13 @@ export function createImportApi({ storage, setting, background, googleKeys }) {
       await Promise.all(sources.map((bytes, index) => storage.writeBytes(jobKey(id, sourceFiles[index]), bytes, "image/png")));
       await storage.writeBytes(jobKey(id, cropFile), await cropDetectedItem(primary, metadata.boundingBox), "image/png");
       const now = new Date().toISOString();
-      const cropStage = { ...stageState(), status: "review", assetUrl: `${ASSET_ROOT}/${id}/${cropFile}`, updatedAt: now };
-      const job = { id, status: "active", metadata, productUrl: item.productUrl, stages: { crop: cropStage, garment: stageState() }, createdAt: now, updatedAt: now, internal: { originalFile: sourceFiles[0], sources: sourceFiles.map((file) => ({ file })), cropFile, originalMime: "image/png" } };
+      const cropStage = { ...stageState(), status: "approved", decision: "approved", assetUrl: `${ASSET_ROOT}/${id}/${cropFile}`, updatedAt: now };
+      const job = { id, status: "active", metadata, productUrl: item.productUrl, stages: { crop: cropStage, garment: { ...stageState(), status: "queued" } }, createdAt: now, updatedAt: now, internal: { originalFile: sourceFiles[0], sources: sourceFiles.map((file) => ({ file })), cropFile, originalMime: "image/png" } };
       job.originalAssetUrl = `${ASSET_ROOT}/${id}/${sourceFiles[0]}`;
       job.sourceAssetUrls = sourceFiles.map((file) => `${ASSET_ROOT}/${id}/${file}`);
-      await saveJob(job); jobs.push(publicJob(job));
+      await saveJob(job);
+      jobs.push(publicJob(job));
+      background(generate(job, "garment", { reserveCapacity: true }));
     }
     return jobs;
   }
@@ -847,7 +849,7 @@ export function createImportApi({ storage, setting, background, googleKeys }) {
     });
   }
 
-  async function generate(job, stageName, { recovering = false } = {}) {
+  async function generate(job, stageName, { reserveCapacity = false } = {}) {
     const lock = `${job.id}:${stageName}`;
     if (running.has(lock)) return running.get(lock);
     const task = (async () => {
@@ -867,7 +869,7 @@ export function createImportApi({ storage, setting, background, googleKeys }) {
         chromaKeyUsed = chooseChromaKey(current.metadata.color);
         const basePrompt = buildGarmentPrompt(current.metadata, chromaKeyUsed, images.length);
         // Manual requests reserve capacity before changing a reviewable cutout.
-        if (recovering) await owner.reserveRequest();
+        if (reserveCapacity) await owner.reserveRequest();
         let bytes = await openAIEdit({
           key,
           ...imageSettings("OPENAI_GARMENT_MODEL"),
@@ -1323,7 +1325,7 @@ export function createImportApi({ storage, setting, background, googleKeys }) {
       if (["processing", "queued"].includes(job.stages.garment.status)) {
         job.stages.garment.status = "pending";
         await saveJob(job);
-        background(generate(job, "garment", { recovering: true }));
+        background(generate(job, "garment", { reserveCapacity: true }));
       }
     }
   }
