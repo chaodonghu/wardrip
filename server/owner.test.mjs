@@ -8,6 +8,7 @@ import sharp from "sharp";
 import { createImportApi, openAIAnalyze } from "./import-api.mjs";
 import { createOwnerAccess } from "./owner.mjs";
 import { createFsStorage } from "./storage-fs.mjs";
+import { saleStatus } from "../shared/sale.mjs";
 
 const { privateKey, publicKey } = await generateKeyPair("RS256");
 const origin = "https://wardrobe.test";
@@ -185,13 +186,36 @@ test("only the owner can list and unlist a piece, independently of its category 
   assert.equal(unlisted.part, piece.part);
 });
 
+test("marking a piece sold and relisting it keeps its public size and marketplace links", async (t) => {
+  const { storage, request, login } = await fixture(t);
+  const sale = {
+    size: "L", ebay: "https://www.ebay.ca/itm/123456", grailed: "https://grailed.com/listings/12345",
+    poshmark: "https://poshmark.ca/listing/hoodie-12345",
+  };
+  const piece = { id: "import-" + jobId, name: "Hoodie", part: "upperbody", sale };
+  await storage.writeJson("library/library.json", [piece]);
+  const read = async () => (await (await request("/wardrobe")).json())[0];
+  const patch = (details, cookie) => request("/wardrobe/" + piece.id, { method: "PATCH", cookie, data: { sale: details } });
+  const sold = { ...sale, sold: true };
+  assert.equal(saleStatus((await read()).sale), "for-sale");
+  assert.equal((await patch(sold)).status, 401);
+  const cookie = cookiePair(await login());
+  assert.equal((await patch(sold, cookie)).status, 200);
+  const { updatedAt, ...publicPiece } = await read();
+  assert.deepEqual(publicPiece, { ...piece, sale: sold });
+  assert.equal(saleStatus(publicPiece.sale), "sold");
+  assert.equal((await patch({ ...publicPiece.sale, sold: false }, cookie)).status, 200);
+  assert.deepEqual((await read()).sale, sale);
+  assert.equal(saleStatus((await read()).sale), "for-sale");
+});
+
 test("invalid listing links and sale details reject the entire edit", async (t) => {
   const { storage, request, login } = await fixture(t);
   const cookie = cookiePair(await login());
   const piece = { id: "import-" + jobId, name: "Cap", sale: { poshmark: "https://posh.mk/example" } };
   await storage.writeJson("library/library.json", [piece]);
   for (const sale of [
-    [], true, { size: "x".repeat(33) }, { size: 42 },
+    [], true, { size: "x".repeat(33) }, { size: 42 }, { sold: "false" }, { sold: 1 },
     { ebay: "javascript:alert(1)" }, { grailed: "http://grailed.com/listings/1" },
     { grailed: "https://grailed.com.example.org/listings/1" }, { poshmark: "https://poshmark.ca@other.test/item" },
     { ebay: "https://user:pass@ebay.com/itm/1234" }, { ebay: "https://poshmark.com/listing/cap" },
@@ -306,7 +330,7 @@ test("product lookup is owner-only, counts once, and suggests a name without cha
   const lookup = (data) => request(route, { method, cookie, data });
   assert.equal((await lookup({ imageDataUrl: "broken" })).status, 400);
   assert.equal(calls.length, 0);
-  // The editor sends just the piece ID. The server supplies the cutout and saved details.
+  // Clients without draft fields still search using the saved name and category.
   assert.deepEqual(await (await lookup()).json(), { name: "Brand Cargo 42", productUrl: url });
   assert.equal(calls[0].tool_choice, "required");
   assert.equal(calls[0].tools[0].type, "web_search");
@@ -326,6 +350,46 @@ test("product lookup is owner-only, counts once, and suggests a name without cha
   assert.equal((await (await patch(url)).json()).productUrl, url);
   assert.equal((await (await request("/wardrobe")).json())[0].productUrl, url);
   assert.equal((await (await patch(null)).json()).productUrl, null);
+});
+
+test("Find product searches the cutout with unsaved edits and never offers a generic replacement", async (t) => {
+  const { request, storage, login } = await fixture(t, { OPENAI_API_KEY: "test" });
+  const piece = { id: "import-" + jobId, name: "Brown Belted Pants", part: "upperbody", tags: ["integrated belt"] };
+  const draft = { name: "Gramicci Brown Belted Pants (STYLE-42)", part: "lowerbody" };
+  const image = Buffer.from("saved garment cutout");
+  await storage.writeJson("library/library.json", [piece]);
+  await storage.writeBytes("library/" + piece.id + "-garment.png", image);
+  const cookie = cookiePair(await login());
+  const url = "https://brand.test/products/42";
+  const product = { brand: "Gramicci", productName: "Model 42", productUrl: url };
+  const calls = [];
+  let items;
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    calls.push(JSON.parse(init.body));
+    return Response.json({
+      output: [{ type: "web_search_call", action: { sources: [{ url }] } }],
+      output_text: JSON.stringify({ items }),
+    });
+  });
+  const lookup = async (results) => {
+    items = results;
+    const response = await request("/wardrobe/" + piece.id + "/identify", { method: "POST", cookie, data: draft });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const noMatch = { name: null, productUrl: null };
+  assert.deepEqual(await lookup([]), noMatch);
+  assert.deepEqual(await lookup([{ name: "Brown Belted Pants", brand: null, productName: null, productUrl: null }]), noMatch);
+  assert.deepEqual(await lookup([{ ...product, productUrl: "https://brand.test/unverified" }]), noMatch);
+  assert.deepEqual(await lookup([product]), { name: "Gramicci Model 42", productUrl: url });
+  const [prompt, photo] = calls[0].input[0].content;
+  assert.ok(prompt.text.includes(draft.name));
+  assert.ok(prompt.text.includes(draft.part));
+  assert.ok(prompt.text.includes(piece.tags[0]));
+  assert.ok(!prompt.text.includes(piece.part));
+  assert.deepEqual(photo, { type: "input_image", detail: "high", image_url: "data:image/png;base64," + image.toString("base64") });
+  assert.deepEqual(calls[0].text.format.schema.properties.items.items.required, ["brand", "productName", "productUrl"]);
+  assert.deepEqual(await storage.readJson("library/library.json"), [piece]);
 });
 
 test("a multi-angle import reads every image and drops unsourced model names", async (t) => {

@@ -1,7 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUpRight, Tag } from "@phosphor-icons/react";
-import { listingUrl, MARKETPLACES } from "../shared/sale.mjs";
+import { listingUrl, MARKETPLACES, saleStatus } from "../shared/sale.mjs";
 import "./sale.css";
+
+const STATUS_LABELS = { none: "None", "for-sale": "For sale", sold: "Sold" };
 
 function listings(sale) {
   return MARKETPLACES.map((market) => ({ name: market.name, url: listingUrl(sale[market.id], market) }))
@@ -12,7 +14,7 @@ function SaleDetails({ sale, links }) {
   return (
     <>
       <div className="sale-heading">
-        <span>For sale</span>
+        <span>{STATUS_LABELS[saleStatus(sale)]}</span>
         {sale.size && <span className="sale-size">Size {sale.size}</span>}
       </div>
       {links.map(({ name, url }) => (
@@ -21,18 +23,6 @@ function SaleDetails({ sale, links }) {
         </a>
       ))}
     </>
-  );
-}
-
-export function SaleCaption({ item }) {
-  const links = listings(item.sale);
-  const marketplace = links.length > 1 ? `${links.length} listings` : links[0]?.name;
-  const details = [item.sale.size && `Size ${item.sale.size}`, marketplace].filter(Boolean).join(" · ");
-  return (
-    <span className="sale-caption">
-      <span>{item.name}</span>
-      {details && <small>{details}</small>}
-    </span>
   );
 }
 
@@ -93,7 +83,8 @@ export function SaleTag({ item, onOpen }) {
     };
   }, [open]);
 
-  const icon = <Tag size={20} aria-hidden="true" />;
+  const label = STATUS_LABELS[saleStatus(item.sale)];
+  const tag = <Tag size={20} weight={item.sale.sold ? "fill" : "regular"} aria-hidden="true" />;
   return (
     <div className="sale-tag" ref={root}
       onPointerEnter={(event) => { if (event.pointerType === "mouse") hover(true); }}
@@ -102,20 +93,20 @@ export function SaleTag({ item, onOpen }) {
     >
       {links.length === 1 ? (
         <a className="sale-trigger" ref={trigger} href={links[0].url} target="_blank" rel="noopener noreferrer"
-          aria-label={`View ${name} for sale on ${links[0].name}`}
+          aria-label={`${label}, view ${name} on ${links[0].name}`}
           onFocus={(event) => { if (event.target.matches(":focus-visible")) setOpen("focus"); }}>
-          {icon}
+          {tag}
         </a>
       ) : (
         <button type="button" className="sale-trigger" ref={trigger}
-          aria-label={links.length ? `Listings for ${name}` : `For sale, view ${name}`}
+          aria-label={links.length ? `${label}, listings for ${name}` : `${label}, view ${name}`}
           aria-expanded={links.length ? !!open : undefined} aria-controls={open ? panelId : undefined}
           onClick={() => {
             clearTimeout(hoverTimer.current);
             if (links.length) setOpen(open === "pinned" ? null : "pinned");
             else { setOpen(null); onOpen(item.id); }
           }}>
-          {icon}
+          {tag}
         </button>
       )}
       {open && <div className="sale-popover" ref={panel} id={panelId}>
@@ -127,18 +118,33 @@ export function SaleTag({ item, onOpen }) {
 
 export function SaleEditor({ sale, onChange }) {
   const previous = useRef(null);
+  const status = saleStatus(sale);
   const update = (key, value) => onChange({ ...sale, [key]: value });
-  const toggle = () => {
-    if (sale) previous.current = sale;
-    onChange(sale ? null : previous.current || {});
+  const changeStatus = (choice) => {
+    if (choice === "none") {
+      previous.current = sale;
+      onChange(null);
+      return;
+    }
+    const next = { ...(sale ?? previous.current) };
+    if (choice === "sold") next.sold = true;
+    else delete next.sold;
+    onChange(next);
   };
 
   return (
     <section className="piece-sale" aria-label="Sale settings">
-      <label className="sale-toggle">
-        <Tag size={18} aria-hidden="true" /> For sale
-        <input type="checkbox" role="switch" checked={!!sale} onChange={toggle} />
-      </label>
+      <div className="sale-status" role="radiogroup" aria-label="Sale tag">
+        <span><Tag size={18} weight={sale?.sold ? "fill" : "regular"} aria-hidden="true" /> Sale tag</span>
+        <div className="sale-choices">
+          {Object.entries(STATUS_LABELS).map(([value, label]) => (
+            <label key={value}>
+              <input type="radio" name="sale-tag" value={value} checked={status === value} onChange={() => changeStatus(value)} />
+              {label}
+            </label>
+          ))}
+        </div>
+      </div>
       {sale && (
         <>
           <div className="sale-market">
@@ -170,7 +176,7 @@ export function SaleEditor({ sale, onChange }) {
 export function SaleListing({ sale }) {
   if (!sale) return null;
   return (
-    <section className="piece-sale" aria-label="For sale">
+    <section className="piece-sale" aria-label={STATUS_LABELS[saleStatus(sale)]}>
       <SaleDetails sale={sale} links={listings(sale)} />
     </section>
   );

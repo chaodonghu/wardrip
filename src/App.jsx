@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Check, MagnifyingGlass, SpinnerGap, Tag, Trash, X } from "@phosphor-icons/react";
+import { ArrowUpRight, CaretDown, Check, MagnifyingGlass, SpinnerGap, Tag, Trash, X } from "@phosphor-icons/react";
 import { WardrobeImportFlow } from "./import-flow.jsx";
 import { OwnerAccess, ownerApi, ownerRequest, useOwnerSession } from "./owner.jsx";
 import { OptimizedImage } from "./OptimizedImage.jsx";
 import { OutfitBuilder, OutfitGallery, OutfitViewer, PieceLooks, outfitPieces } from "./outfits.jsx";
 import { SpinHero, TurnaroundPanel } from "./spin.jsx";
-import { SaleCaption, SaleEditor, SaleListing, SaleTag } from "./sale.jsx";
+import { SaleEditor, SaleListing, SaleTag } from "./sale.jsx";
+import { saleStatus } from "../shared/sale.mjs";
 import { matchesSearch } from "./gallery-search.mjs";
 import { MIN_OUTFIT_PIECES } from "../shared/outfit-slots.mjs";
 
@@ -25,6 +26,7 @@ const TYPE_MAP = Object.fromEntries(TYPES.map((type) => [type.id, type]));
 // Outfits share the rail with the piece categories, but the view lists outfits instead of pieces.
 const OUTFITS_VIEW = "outfits";
 const SALE_VIEW = "for-sale";
+const isForSale = (item) => saleStatus(item.sale) === SALE_VIEW;
 
 // The gallery view lives in the URL as ?type=<id>&q=<search>, so a link reproduces the same filtered set.
 // Ids are "import-<uuid>" for pieces and "outfit-<uuid>" for outfits; a link carries just the uuid.
@@ -73,7 +75,7 @@ function persistDeletedItem(id) {
   localStorage.setItem(DELETED_STORAGE_KEY, JSON.stringify([...deleted]));
 }
 
-function GalleryItem({ item, selected, onOpen, showSaleDetails }) {
+function GalleryItem({ item, selected, onOpen }) {
   const type = TYPE_MAP[item.part]?.singular || "wardrobe item";
   const ref = useRef(null);
 
@@ -97,7 +99,6 @@ function GalleryItem({ item, selected, onOpen, showSaleDetails }) {
           sizes="(max-width: 520px) calc(50vw - 16px), (max-width: 860px) calc(33vw - 18px), 180px"
           breakpoints={[120, 180, 240, 320, 480]}
         />
-        {showSaleDetails && <SaleCaption item={item} />}
       </button>
       {item.sale && <SaleTag item={item} onOpen={onOpen} />}
     </div>
@@ -106,42 +107,40 @@ function GalleryItem({ item, selected, onOpen, showSaleDetails }) {
 
 function ItemEditor({ id, draft, setDraft }) {
   const lookupButton = useRef(null);
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState(null);
-  const [error, setError] = useState("");
+  const [lookup, setLookup] = useState(null);
+  const query = JSON.stringify({ name: draft.name.trim(), part: draft.part });
+  // An answer for an earlier name or category must not replace a newer edit.
+  const { result, error } = lookup?.query === query ? lookup : {};
+  const busy = lookup?.pending;
 
   const identify = async () => {
-    setBusy(true);
-    setResult(null);
-    setError("");
+    setLookup({ query, pending: true });
     try {
-      const suggestion = await ownerApi(`/api/import/wardrobe/${id}/identify`, { method: "POST" });
-      setResult(suggestion);
+      const result = await ownerApi(`/api/import/wardrobe/${id}/identify`, { method: "POST", body: query });
+      setLookup({ query, result });
     } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
+      setLookup({ query, error: err.message });
     }
   };
 
   const dismiss = () => {
-    setResult(null);
+    setLookup(null);
     lookupButton.current?.focus();
   };
   const apply = () => {
-    setDraft((current) => ({ ...current, name: result.name, productUrl: result.productUrl || current.productUrl }));
+    setDraft((current) => ({ ...current, name: result.name, productUrl: result.productUrl }));
     dismiss();
   };
-  const hasSuggestion = result && (
-    result.name !== draft.name.trim() || (result.productUrl && result.productUrl !== draft.productUrl)
-  );
+  const matched = result?.name && result.productUrl;
+  const hasSuggestion = matched && (result.name !== draft.name.trim() || result.productUrl !== draft.productUrl);
 
   return (
     <div className="item-editor">
       <div className="field">
         <div className="name-heading">
           <label htmlFor="piece-name">Name</label>
-          <button type="button" className="product-lookup" ref={lookupButton} onClick={identify} disabled={busy} aria-live="polite">
+          <button type="button" className="product-lookup" ref={lookupButton} onClick={identify} disabled={busy} aria-live="polite"
+            title="Search using the garment image, current name and category">
             {busy ? <SpinnerGap size={15} className="import-spinner" aria-hidden="true" /> : <MagnifyingGlass size={15} aria-hidden="true" />}
             {busy ? "Searching…" : "Find product"}
           </button>
@@ -157,25 +156,26 @@ function ItemEditor({ id, draft, setDraft }) {
           <div className="lookup-result">
             <div role="status">
               {hasSuggestion ? (
-                <>{result.productUrl ? "Possible match" : "Suggested name"}<strong>{result.name}</strong></>
-              ) : result.productUrl ? "Already linked" : "No exact match found"}
+                <>Possible match<strong>{result.name}</strong></>
+              ) : matched ? "Already linked" : "No exact match found"}
             </div>
             <button className="lookup-dismiss" type="button" onClick={dismiss} aria-label="Dismiss result">
               <X size={15} aria-hidden="true" />
             </button>
             {hasSuggestion && <div className="product-actions">
-              {result.productUrl && <a href={result.productUrl} target="_blank" rel="noreferrer">Check source <ArrowUpRight size={13} aria-hidden="true" /></a>}
-              <button type="button" className="secondary-button" onClick={apply}>{result.productUrl ? "Use name and link" : "Use name"}</button>
+              <a href={result.productUrl} target="_blank" rel="noreferrer">Check source <ArrowUpRight size={13} aria-hidden="true" /></a>
+              <button type="button" className="secondary-button" onClick={apply}>Use name and link</button>
             </div>}
           </div>
         )}
       </div>
 
-      <label className="field">
+      <label className="field category-field">
         <span>Category</span>
         <select value={draft.part} onChange={(event) => setDraft((current) => ({ ...current, part: event.target.value }))}>
           {TYPES.slice(1).map((type) => <option value={type.id} key={type.id}>{type.label}</option>)}
         </select>
+        <CaretDown size={15} aria-hidden="true" />
       </label>
     </div>
   );
@@ -404,7 +404,7 @@ export function App() {
 
   const showingOutfits = activeType === OUTFITS_VIEW;
   const showingSale = activeType === SALE_VIEW;
-  const saleCount = items.filter((item) => item.sale).length;
+  const saleCount = items.filter(isForSale).length;
   const categoryLabel = showingSale ? "For sale" : TYPE_MAP[activeType]?.label;
   // The outfits view needs both lists: an outfit shows its pieces.
   const waiting = loading || (showingOutfits && outfitsLoading);
@@ -434,11 +434,11 @@ export function App() {
 
   const visibleItems = useMemo(() => {
     const filtered = items.filter((item) => {
-      const inCategory = showingSale ? !!item.sale : activeType === "all" || item.part === activeType;
+      const inCategory = showingSale ? isForSale(item) : activeType === "all" || item.part === activeType;
       return inCategory && matchesSearch(query, [item], TYPE_MAP);
     });
     return [...filtered].sort((a, b) => {
-      if (activeType === "all") {
+      if (activeType === "all" || showingSale) {
         const typeDifference = (TYPE_ORDER[a.part] ?? 99) - (TYPE_ORDER[b.part] ?? 99);
         if (typeDifference) return typeDifference;
       }
@@ -594,12 +594,6 @@ export function App() {
         </aside>
 
         <div className="gallery-main">
-
-          {showingSale && !waiting && !error && (
-            <div className="sale-header">
-              <h1>For sale</h1>
-            </div>
-          )}
           {error && <p className="status error">{error}</p>}
           {!error && waiting && (
             <div className="gallery-skeleton" role="status" aria-label="Loading wardrobe" aria-busy="true" />
@@ -633,7 +627,7 @@ export function App() {
               <p className="gallery-empty__hint">
                 {query.trim()
                   ? "Try a brand, a color or a shorter word. Details like “hood” or “logo” work too."
-                  : canEdit && showingSale ? "Open a piece and turn on For sale to list it here."
+                  : canEdit && showingSale ? "Open a piece and choose For sale to list it here."
                   : canEdit ? "Import one from the button in the corner, or look through everything." : "Look through all pieces."}
               </p>
               <button type="button" className="gallery-empty__action" onClick={() => { setQuery(""); setActiveType("all"); }}>
@@ -650,7 +644,6 @@ export function App() {
                   item={item}
                   selected={selectedId === item.id}
                   onOpen={setSelectedId}
-                  showSaleDetails={showingSale}
                 />
               ))}
             </section>
