@@ -81,6 +81,14 @@ Search covers both pieces and outfits, including the pieces in each outfit. Try 
   <img src="docs/screenshots/editor.png" alt="Stone Island Cargo Pants in the piece viewer with the spin, cutout, name and category" width="408" />
 </p>
 
+## For sale
+
+Open a piece while signed in, turn on **For sale** and choose **Save**. You can add a size and one HTTPS listing link each for eBay, Grailed and Poshmark. These details are public. **View product** still points to the original product page.
+
+Listed pieces stay in their usual category and appear under **For sale** at `/?type=for-sale`. Hover over the tag to preview listings. With one link, clicking the tag opens it directly. With several, select a marketplace. Opening the piece also shows the listings.
+
+Turn **For sale** off and save to remove the listing details from WarDrip. This leaves the external listings unchanged.
+
 ## Looks
 
 Each new spin starts as a sheet of eight views. WarDrip removes the background before separating the frames, then lines up the feet and leaves room above the hair and below the shoes. Existing spins keep their saved frames. **Regenerate** creates a new spin with the updated framing.

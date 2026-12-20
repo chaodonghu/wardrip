@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Check, MagnifyingGlass, SpinnerGap, Trash, X } from "@phosphor-icons/react";
+import { ArrowUpRight, Check, MagnifyingGlass, SpinnerGap, Tag, Trash, X } from "@phosphor-icons/react";
 import { WardrobeImportFlow } from "./import-flow.jsx";
 import { OwnerAccess, ownerApi, ownerRequest, useOwnerSession } from "./owner.jsx";
 import { OptimizedImage } from "./OptimizedImage.jsx";
 import { OutfitBuilder, OutfitGallery, OutfitViewer, PieceLooks, outfitPieces } from "./outfits.jsx";
 import { SpinHero, TurnaroundPanel } from "./spin.jsx";
+import { SaleCaption, SaleEditor, SaleListing, SaleTag } from "./sale.jsx";
 import { matchesSearch } from "./gallery-search.mjs";
 import { MIN_OUTFIT_PIECES } from "../shared/outfit-slots.mjs";
 
@@ -23,6 +24,7 @@ const TYPE_MAP = Object.fromEntries(TYPES.map((type) => [type.id, type]));
 
 // Outfits share the rail with the piece categories, but the view lists outfits instead of pieces.
 const OUTFITS_VIEW = "outfits";
+const SALE_VIEW = "for-sale";
 
 // The gallery view lives in the URL as ?type=<id>&q=<search>, so a link reproduces the same filtered set.
 // Ids are "import-<uuid>" for pieces and "outfit-<uuid>" for outfits; a link carries just the uuid.
@@ -34,8 +36,9 @@ function readViewFromUrl() {
   const params = new URLSearchParams(window.location.search);
   const type = params.get("type");
   const outfit = idFromUrl("outfit-", params.get("outfit"));
+  const galleryType = type === SALE_VIEW || Object.hasOwn(TYPE_MAP, type) ? type : "all";
   return {
-    type: outfit || type === OUTFITS_VIEW ? OUTFITS_VIEW : type && type !== "all" && TYPE_MAP[type] ? type : "all",
+    type: outfit || type === OUTFITS_VIEW ? OUTFITS_VIEW : galleryType,
     query: params.get("q") || "",
     piece: idFromUrl("import-", params.get("piece")),
     outfit,
@@ -70,7 +73,7 @@ function persistDeletedItem(id) {
   localStorage.setItem(DELETED_STORAGE_KEY, JSON.stringify([...deleted]));
 }
 
-function GalleryItem({ item, selected, onOpen }) {
+function GalleryItem({ item, selected, onOpen, showSaleDetails }) {
   const type = TYPE_MAP[item.part]?.singular || "wardrobe item";
   const ref = useRef(null);
 
@@ -78,22 +81,26 @@ function GalleryItem({ item, selected, onOpen }) {
   useEffect(() => { if (selected) ref.current?.scrollIntoView({ block: "nearest" }); }, [selected]);
 
   return (
-    <button
-      ref={ref}
-      className={`gallery-item${selected ? " selected" : ""}`}
-      type="button"
-      onClick={() => onOpen(item.id)}
-      aria-label={`View ${item.name || type}`}
-      aria-pressed={selected}
-      data-testid={`wardrobe-item-${item.id}`}
-    >
-      <OptimizedImage
-        src={item.thumbnail || item.image}
-        alt=""
-        sizes="(max-width: 520px) calc(50vw - 16px), (max-width: 860px) calc(33vw - 18px), 180px"
-        breakpoints={[120, 180, 240, 320, 480]}
-      />
-    </button>
+    <div className="gallery-piece">
+      <button
+        ref={ref}
+        className={`gallery-item${selected ? " selected" : ""}`}
+        type="button"
+        onClick={() => onOpen(item.id)}
+        aria-label={`View ${item.name || type}`}
+        aria-pressed={selected}
+        data-testid={`wardrobe-item-${item.id}`}
+      >
+        <OptimizedImage
+          src={item.thumbnail || item.image}
+          alt=""
+          sizes="(max-width: 520px) calc(50vw - 16px), (max-width: 860px) calc(33vw - 18px), 180px"
+          breakpoints={[120, 180, 240, 320, 480]}
+        />
+        {showSaleDetails && <SaleCaption item={item} />}
+      </button>
+      {item.sale && <SaleTag item={item} onOpen={onOpen} />}
+    </div>
   );
 }
 
@@ -174,10 +181,14 @@ function ItemEditor({ id, draft, setDraft }) {
   );
 }
 
+function itemDraft(item) {
+  return { name: item.name || "", part: item.part, productUrl: item.productUrl || null, sale: item.sale ?? null };
+}
+
 function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGenerateTurnaround, onCopyLink, onOpenPiece, onOpenOutfit, canEdit }) {
   const closeButtonRef = useRef(null);
   const shakeTimerRef = useRef(null);
-  const [draft, setDraft] = useState({ name: item.name || "", part: item.part, productUrl: item.productUrl || null });
+  const [draft, setDraft] = useState(() => itemDraft(item));
   const [shaking, setShaking] = useState(false);
   const [closeBlocked, setCloseBlocked] = useState(false);
   const [lookId, setLookId] = useState(null);
@@ -188,7 +199,8 @@ function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGen
   const shown = looks.find(({ outfit }) => outfit.id === lookId) || null;
   const wornWith = Object.values(shown ? shown.pieces : outfitPieces(item.turnaround?.styledWith || {}, itemsById)).filter((piece) => piece.id !== item.id);
 
-  const isDirty = canEdit && (draft.name.trim() !== (item.name || "").trim() || draft.part !== item.part || draft.productUrl !== (item.productUrl || null));
+  const saleChanged = JSON.stringify(draft.sale) !== JSON.stringify(item.sale ?? null);
+  const isDirty = canEdit && (saleChanged || draft.name.trim() !== (item.name || "").trim() || draft.part !== item.part || draft.productUrl !== (item.productUrl || null));
 
   const nudgeUnsaved = useCallback(() => {
     setCloseBlocked(true);
@@ -236,8 +248,11 @@ function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGen
     setSaving(true);
     setSaveError("");
     try {
-      const saved = await onSave({ id: item.id, name: draft.name.trim(), part: draft.part, productUrl: draft.productUrl });
-      setDraft((current) => current === draft ? { name: saved.name, part: saved.part, productUrl: saved.productUrl || null } : current);
+      const saved = await onSave({
+        id: item.id, name: draft.name.trim(), part: draft.part, productUrl: draft.productUrl,
+        ...(saleChanged && { sale: draft.sale }),
+      });
+      setDraft((current) => current === draft ? itemDraft(saved) : current);
     } catch (error) {
       setSaveError(error.message);
     } finally {
@@ -286,6 +301,9 @@ function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGen
             </div>
           )}
         </div>
+        {canEdit
+          ? <SaleEditor key={item.sale ? "listed" : "unlisted"} sale={draft.sale} onChange={(sale) => setDraft((current) => ({ ...current, sale }))} />
+          : <SaleListing sale={item.sale} />}
         {canEdit && <>
           {closeBlocked && <p className="unsaved-notice" role="status">Save or cancel changes before closing.</p>}
           {saveError && <p className="unsaved-notice" role="alert">{saveError}</p>}
@@ -385,6 +403,9 @@ export function App() {
   };
 
   const showingOutfits = activeType === OUTFITS_VIEW;
+  const showingSale = activeType === SALE_VIEW;
+  const saleCount = items.filter((item) => item.sale).length;
+  const categoryLabel = showingSale ? "For sale" : TYPE_MAP[activeType]?.label;
   // The outfits view needs both lists: an outfit shows its pieces.
   const waiting = loading || (showingOutfits && outfitsLoading);
   const selectedItem = items.find((item) => item.id === selectedId) || null;
@@ -412,7 +433,10 @@ export function App() {
     .sort((a, b) => b.outfit.createdAt.localeCompare(a.outfit.createdAt)), [outfits, itemsById, query]);
 
   const visibleItems = useMemo(() => {
-    const filtered = items.filter((item) => (activeType === "all" || item.part === activeType) && matchesSearch(query, [item], TYPE_MAP));
+    const filtered = items.filter((item) => {
+      const inCategory = showingSale ? !!item.sale : activeType === "all" || item.part === activeType;
+      return inCategory && matchesSearch(query, [item], TYPE_MAP);
+    });
     return [...filtered].sort((a, b) => {
       if (activeType === "all") {
         const typeDifference = (TYPE_ORDER[a.part] ?? 99) - (TYPE_ORDER[b.part] ?? 99);
@@ -420,7 +444,7 @@ export function App() {
       }
       return a.id.localeCompare(b.id);
     });
-  }, [activeType, items, query]);
+  }, [activeType, items, query, showingSale]);
 
   const chooseType = (typeId) => {
     setActiveType(typeId);
@@ -447,10 +471,10 @@ export function App() {
   }, [announce]);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
-  const saveItem = async ({ id, name, part, productUrl }) => {
+  const saveItem = async ({ id, ...changes }) => {
     const response = await ownerRequest(`/api/import/wardrobe/${id}`, {
       method: "PATCH",
-      body: JSON.stringify({ name, part, productUrl }),
+      body: JSON.stringify(changes),
     });
     const saved = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(saved.error || "The piece could not be saved.");
@@ -549,6 +573,14 @@ export function App() {
             ))}
             <button
               type="button"
+              className={`category-nav__sale${showingSale ? " active" : ""}`}
+              onClick={() => chooseType(SALE_VIEW)}
+              aria-pressed={showingSale}
+            >
+              <Tag size={16} aria-hidden="true" /> For sale <span>{saleCount}</span>
+            </button>
+            <button
+              type="button"
               className={`category-nav__outfits${showingOutfits ? " active" : ""}`}
               onClick={() => chooseType(OUTFITS_VIEW)}
               aria-pressed={showingOutfits}
@@ -563,6 +595,11 @@ export function App() {
 
         <div className="gallery-main">
 
+          {showingSale && !waiting && !error && (
+            <div className="sale-header">
+              <h1>For sale</h1>
+            </div>
+          )}
           {error && <p className="status error">{error}</p>}
           {!error && waiting && (
             <div className="gallery-skeleton" role="status" aria-label="Loading wardrobe" aria-busy="true" />
@@ -590,12 +627,13 @@ export function App() {
             <div className="gallery-empty">
               <p className="gallery-empty__title">
                 {query.trim()
-                  ? <>No pieces match “{query.trim()}”{activeType !== "all" ? ` in ${TYPE_MAP[activeType].label}` : ""}.</>
-                  : <>Nothing in {TYPE_MAP[activeType].label} yet.</>}
+                  ? <>No pieces match “{query.trim()}”{activeType !== "all" ? ` in ${categoryLabel}` : ""}.</>
+                  : showingSale ? "No pieces for sale right now." : <>Nothing in {categoryLabel} yet.</>}
               </p>
               <p className="gallery-empty__hint">
                 {query.trim()
                   ? "Try a brand, a color or a shorter word. Details like “hood” or “logo” work too."
+                  : canEdit && showingSale ? "Open a piece and turn on For sale to list it here."
                   : canEdit ? "Import one from the button in the corner, or look through everything." : "Look through all pieces."}
               </p>
               <button type="button" className="gallery-empty__action" onClick={() => { setQuery(""); setActiveType("all"); }}>
@@ -605,13 +643,14 @@ export function App() {
           )}
 
           {!showingOutfits && !!items.length && (
-            <section className="gallery-grid" aria-label={`${TYPE_MAP[activeType]?.label || "All"} wardrobe items`}>
+            <section className={`gallery-grid${showingSale ? " sale-grid" : ""}`} aria-label={`${categoryLabel} wardrobe items`}>
               {visibleItems.map((item) => (
                 <GalleryItem
                   key={item.id}
                   item={item}
                   selected={selectedId === item.id}
                   onOpen={setSelectedId}
+                  showSaleDetails={showingSale}
                 />
               ))}
             </section>

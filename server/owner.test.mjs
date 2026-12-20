@@ -155,6 +155,53 @@ test("renaming and recategorizing a piece keeps its search and generation data",
   assert.deepEqual(stored, { ...piece, ...data });
 });
 
+test("only the owner can list and unlist a piece, independently of its category and product source", async (t) => {
+  const { storage, request, login } = await fixture(t);
+  const piece = { id: "import-" + jobId, name: "Black cap", part: "accessories_up", productUrl: "https://brand.test/cap" };
+  await storage.writeJson("library/library.json", [piece]);
+  const route = "/wardrobe/" + piece.id;
+  const sale = {
+    size: "M", ebay: "https://www.ebay.ca/itm/123456",
+    grailed: "https://www.grailed.com/listings/12345-cap", poshmark: "https://poshmark.ca/listing/cap-12345",
+  };
+  const read = async () => (await (await request("/wardrobe")).json())[0];
+  assert.equal((await request(route, { method: "PATCH", data: { sale } })).status, 401);
+  assert.deepEqual(await read(), piece);
+  const cookie = cookiePair(await login());
+  const patch = (data) => request(route, { method: "PATCH", cookie, data });
+  assert.equal((await patch({ sale: {} })).status, 200);
+  assert.deepEqual((await read()).sale, {});
+  assert.equal((await patch({ sale: { ...sale, size: " M ", price: "90.50" } })).status, 200);
+  const { updatedAt, ...listed } = await read();
+  assert.deepEqual(listed, { ...piece, sale });
+  await patch({ name: "Logo cap" });
+  assert.deepEqual((await read()).sale, sale);
+  await patch({ sale: { ebay: "https://ebay.us/m/example", grailed: "", poshmark: "" } });
+  assert.deepEqual((await read()).sale, { ebay: "https://ebay.us/m/example" });
+  await patch({ sale: null });
+  const unlisted = await read();
+  assert.equal(unlisted.sale, null);
+  assert.equal(unlisted.productUrl, piece.productUrl);
+  assert.equal(unlisted.part, piece.part);
+});
+
+test("invalid listing links and sale details reject the entire edit", async (t) => {
+  const { storage, request, login } = await fixture(t);
+  const cookie = cookiePair(await login());
+  const piece = { id: "import-" + jobId, name: "Cap", sale: { poshmark: "https://posh.mk/example" } };
+  await storage.writeJson("library/library.json", [piece]);
+  for (const sale of [
+    [], true, { size: "x".repeat(33) }, { size: 42 },
+    { ebay: "javascript:alert(1)" }, { grailed: "http://grailed.com/listings/1" },
+    { grailed: "https://grailed.com.example.org/listings/1" }, { poshmark: "https://poshmark.ca@other.test/item" },
+    { ebay: "https://user:pass@ebay.com/itm/1234" }, { ebay: "https://poshmark.com/listing/cap" },
+  ]) {
+    const response = await request("/wardrobe/" + piece.id, { method: "PATCH", cookie, data: { sale, name: "New name" } });
+    assert.equal(response.status, 400);
+  }
+  assert.deepEqual(await storage.readJson("library/library.json"), [piece]);
+});
+
 test("review and approval keep the classified colors and tags with a sourced product name", async (t) => {
   const tasks = [];
   const { request, storage, login } = await fixture(t, { OPENAI_API_KEY: "test", WARDROBE_DAILY_LIMIT: "1" }, (task) => tasks.push(task));
