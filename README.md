@@ -69,7 +69,9 @@ On import, the default vision model, Astra, checks the photos together. It looks
 
 A badge alone rarely identifies the exact style. For the best match, include a sharp photo of the inside label with its article number when you import the piece.
 
-**Already saved a piece?** Open it while signed in and select **Find product** beside **Name**. WarDrip searches again using the cutout and saved details. Check the source before choosing **Use name and link**, then **Save**. The product link is visible to visitors. Renaming keeps the cutout, spin, colors and tags intact.
+**Already saved a piece?** Open it while signed in and select **Find product** beside **Name**. If you know the brand or style code, you can type it into **Name** before searching. WarDrip uses the current name and category, including unsaved edits, along with the generated cutout, colors and detail tags.
+
+Check the source before choosing **Use name and link**, then **Save**. If the search finds no matching product page, your name stays as entered. The saved product link is visible to visitors.
 
 ## Search and editing
 
@@ -83,11 +85,13 @@ Search covers both pieces and outfits, including the pieces in each outfit. Try 
 
 ## For sale
 
-Open a piece while signed in, turn on **For sale** and choose **Save**. You can add a size and one HTTPS listing link each for eBay, Grailed and Poshmark. These details are public. **View product** still points to the original product page.
+Open a piece while signed in, set **Sale tag** to **For sale** and choose **Save**. You can add a size and one HTTPS listing link each for eBay, Grailed and Poshmark. These details are public. **View product** still points to the original product page.
 
 Listed pieces stay in their usual category and appear under **For sale** at `/?type=for-sale`. Hover over the tag to preview listings. With one link, clicking the tag opens it directly. With several, select a marketplace. Opening the piece also shows the listings.
 
-Turn **For sale** off and save to remove the listing details from WarDrip. This leaves the external listings unchanged.
+Choose **Sold** and save to keep the piece, size and links public in the wardrobe. The outlined tag fills in and the piece leaves the **For sale** filter and count. Choose **For sale** again to relist it.
+
+Choose **None** and save to remove the tag and listing details from WarDrip. Changing the tag leaves the external listings unchanged.
 
 ## Looks
 

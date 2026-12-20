@@ -12,7 +12,12 @@ export function listingUrl(value, market) {
   return market.hosts.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`)) ? url.href : null;
 }
 
-// A sale can exist before it has a listing. Only null removes it from the gallery filter.
+// An existing tag, even one without links, stays active until marked sold.
+export function saleStatus(sale) {
+  if (!sale) return "none";
+  return sale.sold ? "sold" : "for-sale";
+}
+
 export function normalizeSale(value) {
   if (value === null) return null;
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid sale details.");
@@ -28,5 +33,7 @@ export function normalizeSale(value) {
     if (!url) throw new Error(`Use an HTTPS listing link from ${market.name}.`);
     sale[market.id] = url;
   }
+  if (value.sold !== undefined && typeof value.sold !== "boolean") throw new Error("Invalid sold status.");
+  if (value.sold) sale.sold = true;
   return sale;
 }

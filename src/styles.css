@@ -700,6 +700,20 @@ button { font: inherit; }
 .field input:focus,
 .field select:focus { border-color: var(--ink); outline: none; }
 
+.category-field { display: grid; grid-template-columns: minmax(0, 1fr); }
+.category-field select {
+  grid-area: 2 / 1;
+  appearance: none;
+  padding-right: 38px;
+  cursor: pointer;
+}
+.category-field svg {
+  grid-area: 2 / 1;
+  place-self: center end;
+  margin-right: 12px;
+  pointer-events: none;
+}
+
 @media (max-width: 1180px) {
   .gallery-pane { grid-template-columns: 216px minmax(0, 1fr); }
   .gallery-rail { padding-left: 34px; }
