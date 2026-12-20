@@ -3,6 +3,7 @@ import path from "node:path";
 import OpenAI from "openai";
 import sharp from "sharp";
 import { createOwnerAccess } from "./owner.mjs";
+import { normalizeSale } from "../shared/sale.mjs";
 import { MIN_OUTFIT_PIECES, OUTFIT_SLOTS, outfitKey } from "../shared/outfit-slots.mjs";
 
 const API_ROOT = "/api/import/jobs";
@@ -843,6 +844,7 @@ export function createImportApi({ storage, setting, background, googleKeys }) {
         thumbnail: `${LIBRARY_ASSET_ROOT}/${garmentName}`,
         importJobId: job.id,
         productUrl: existing ? existing.productUrl : job.productUrl,
+        ...(existing?.sale && { sale: existing.sale }),
         ...(existing?.turnaround && { turnaround: existing.turnaround }),
       };
       return { next: [...records.filter((item) => item.id !== id), record], result: record };
@@ -1106,6 +1108,10 @@ export function createImportApi({ storage, setting, background, googleKeys }) {
     if (wardrobeDeleteMatch && request.method === "PATCH") {
       const input = (await body(request)) || {};
       const changes = editableFields(input);
+      if (input.sale !== undefined) {
+        try { changes.sale = normalizeSale(input.sale); }
+        catch (error) { return json(400, { error: error.message }); }
+      }
       if (input.productUrl === null) changes.productUrl = null;
       else if (input.productUrl !== undefined) {
         if (typeof input.productUrl !== "string" || !URL.canParse(input.productUrl) || new URL(input.productUrl).protocol !== "https:") {
