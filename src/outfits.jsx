@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Plus, SpinnerGap, Trash, X } from "@phosphor-icons/react";
 import { MIN_OUTFIT_PIECES, OUTFIT_SLOTS, isOuterwear, outfitKey } from "../shared/outfit-slots.mjs";
-import { SpinHero, TurnaroundPanel } from "./spin.jsx";
+import { Thumbnail } from "./OptimizedImage.jsx";
+import { SpinViewer } from "./spin.jsx";
 
 // Slot id to the piece in it. A piece that has left the wardrobe drops out.
 export function outfitPieces(pieces, itemsById) {
@@ -12,11 +13,11 @@ export function outfitPieces(pieces, itemsById) {
 }
 
 // The cutouts laid out the way the outfit is worn. It stands in for the spin until there is one.
-function OutfitFlatLay({ pieces }) {
+export function OutfitFlatLay({ pieces }) {
   return (
     <div className={`outfit-lay${pieces.top && pieces.jacket ? " layered" : ""}`} aria-hidden="true">
       {OUTFIT_SLOTS.map((slot) => pieces[slot.id] && (
-        <img key={slot.id} className={`outfit-lay__${slot.id}`} src={pieces[slot.id].thumbnail || pieces[slot.id].image} alt="" draggable={false} />
+        <Thumbnail key={slot.id} className={`outfit-lay__${slot.id}`} src={pieces[slot.id].thumbnail || pieces[slot.id].image} alt="" draggable={false} />
       ))}
     </div>
   );
@@ -24,9 +25,9 @@ function OutfitFlatLay({ pieces }) {
 
 // What a piece is shown in. Its own spin dresses it from the wardrobe, and every saved outfit it is part of is another
 // look. `shown` is the outfit look on display, or null for the piece's own spin.
-export function PieceLooks({ own, looks, shown, wornWith, onPick, onOpenPiece, onOpenOutfit }) {
+export function PieceLooks({ item, looks, shown, wornWith, onPick, onOpenPiece, onOpenOutfit }) {
   if (!looks.length && !wornWith.length) return null;
-  const ownFront = own?.frames?.[0];
+  const ownFront = item.turnaround?.frames?.[0] || item.thumbnail || item.image;
   return (
     <section className="piece-looks" aria-label="Looks for this piece">
       {looks.length > 0 && (
@@ -34,11 +35,11 @@ export function PieceLooks({ own, looks, shown, wornWith, onPick, onOpenPiece, o
           <span>Looks</span>
           <div className="piece-looks__choices">
             <button type="button" className={shown ? "" : "active"} aria-pressed={!shown} aria-label="Styled from the wardrobe" title="Styled from the wardrobe" onClick={() => onPick(null)}>
-              {ownFront ? <img src={ownFront} alt="" /> : <i aria-hidden="true" />}
+              <Thumbnail src={ownFront} />
             </button>
             {looks.map(({ outfit }) => (
               <button key={outfit.id} type="button" className={shown?.outfit.id === outfit.id ? "active" : ""} aria-pressed={shown?.outfit.id === outfit.id} aria-label={outfit.name} title={outfit.name} onClick={() => onPick(outfit.id)}>
-                <img src={outfit.turnaround.frames[0]} alt="" loading="lazy" />
+                <Thumbnail src={outfit.turnaround.frames[0]} />
               </button>
             ))}
           </div>
@@ -50,7 +51,7 @@ export function PieceLooks({ own, looks, shown, wornWith, onPick, onOpenPiece, o
           <div className="piece-looks__choices">
             {wornWith.map((piece) => (
               <button key={piece.id} type="button" aria-label={`View ${piece.name}`} title={piece.name} onClick={() => onOpenPiece(piece.id)}>
-                <img src={piece.thumbnail || piece.image} alt="" loading="lazy" />
+                <Thumbnail src={piece.thumbnail || piece.image} />
               </button>
             ))}
           </div>
@@ -72,7 +73,7 @@ function OutfitCard({ outfit, pieces, selected, onOpen }) {
       aria-pressed={selected}
       data-testid={`outfit-${outfit.id}`}
     >
-      {front ? <img src={front} alt="" loading="lazy" decoding="async" /> : <OutfitFlatLay pieces={pieces} />}
+      {front ? <Thumbnail src={front} /> : <OutfitFlatLay pieces={pieces} />}
       {!front && outfit.turnaround?.status === "processing" && (
         <span className="outfit-card__status"><SpinnerGap size={12} className="import-spinner" aria-hidden="true" /> Preparing</span>
       )}
@@ -219,7 +220,7 @@ export function OutfitBuilder({ items, outfits, onCreate, onOpen, onClose }) {
                       disabled={wornElsewhere(slot.id, item.id)}
                       onClick={() => toggle(slot.id, item.id)}
                     >
-                      <img src={item.thumbnail || item.image} alt="" loading="lazy" draggable={false} />
+                      <Thumbnail src={item.thumbnail || item.image} draggable={false} />
                     </button>
                   ))}
                 </div>
@@ -272,8 +273,14 @@ export function OutfitViewer({ outfit, pieces, canEdit, onClose, onGenerate, onC
 
   return (
     <SidePanel label="Selected outfit" onClose={onClose}>
-      <SpinHero turnaround={outfit.turnaround} label={`${outfit.name} 360 view`} placeholder={<OutfitFlatLay pieces={pieces} />} />
-      <TurnaroundPanel turnaround={outfit.turnaround} onGenerate={() => onGenerate(outfit.id)} onCopyLink={() => onCopyLink(outfit.id)} canEdit={canEdit} />
+      <SpinViewer
+        turnaround={outfit.turnaround}
+        label={`${outfit.name} 360 view`}
+        placeholder={<OutfitFlatLay pieces={pieces} />}
+        onGenerate={() => onGenerate(outfit.id)}
+        onCopyLink={() => onCopyLink(outfit.id)}
+        canEdit={canEdit}
+      />
       <div className="viewer-details">
         {canEdit ? (
           <form className="outfit-rename" onSubmit={rename}>
@@ -289,7 +296,7 @@ export function OutfitViewer({ outfit, pieces, canEdit, onClose, onGenerate, onC
           {OUTFIT_SLOTS.filter((slot) => pieces[slot.id]).map((slot) => (
             <li key={slot.id}>
               <button type="button" onClick={() => onOpenPiece(pieces[slot.id].id)}>
-                <img src={pieces[slot.id].thumbnail || pieces[slot.id].image} alt="" loading="lazy" />
+                <Thumbnail src={pieces[slot.id].thumbnail || pieces[slot.id].image} />
                 <span><small>{slot.label}</small><strong>{pieces[slot.id].name}</strong></span>
               </button>
             </li>

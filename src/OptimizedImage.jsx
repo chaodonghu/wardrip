@@ -1,4 +1,5 @@
-import { forwardRef } from "react";
+import { forwardRef, useState } from "react";
+import { ImageBroken } from "@phosphor-icons/react";
 import { Image } from "@unpic/react";
 
 const IPX_OPTIONS = { ipx: { baseURL: "/_ipx" } };
@@ -45,3 +46,26 @@ export const OptimizedImage = forwardRef(function OptimizedImage({
     />
   );
 });
+
+// Preserve the version on regenerated frames. Fall back to the original if the preview fails.
+export function Thumbnail({ src, ...props }) {
+  const [loaded, setLoaded] = useState(null);
+  const [failed, setFailed] = useState(null);
+  const preview = src?.startsWith("/api/import/library/")
+    ? `${src}${src.includes("?") ? "&" : "?"}thumbnail=1`
+    : src;
+  const source = failed === preview ? src : preview;
+  if (!src || failed === src) {
+    return <ImageBroken className={props.className} size={24} weight="light" aria-label="Image unavailable" />;
+  }
+  return (
+    <OptimizedImage
+      {...props}
+      key={source}
+      src={source}
+      data-loading={loaded !== source || undefined}
+      onLoad={() => setLoaded(source)}
+      onError={() => setFailed(source)}
+    />
+  );
+}
