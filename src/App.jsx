@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, CaretDown, Check, MagnifyingGlass, SpinnerGap, Tag, Trash, X } from "@phosphor-icons/react";
 import { WardrobeImportFlow } from "./import-flow.jsx";
 import { OwnerAccess, ownerApi, ownerRequest, useOwnerSession } from "./owner.jsx";
-import { OptimizedImage } from "./OptimizedImage.jsx";
-import { OutfitBuilder, OutfitGallery, OutfitViewer, PieceLooks, outfitPieces } from "./outfits.jsx";
-import { SpinHero, TurnaroundPanel } from "./spin.jsx";
+import { Thumbnail } from "./OptimizedImage.jsx";
+import { OutfitBuilder, OutfitFlatLay, OutfitGallery, OutfitViewer, PieceLooks, outfitPieces } from "./outfits.jsx";
+import { SpinViewer } from "./spin.jsx";
 import { SaleEditor, SaleListing, SaleTag } from "./sale.jsx";
 import { saleStatus } from "../shared/sale.mjs";
 import { matchesSearch } from "./gallery-search.mjs";
@@ -93,7 +93,7 @@ function GalleryItem({ item, selected, onOpen }) {
         aria-pressed={selected}
         data-testid={`wardrobe-item-${item.id}`}
       >
-        <OptimizedImage
+        <Thumbnail
           src={item.thumbnail || item.image}
           alt=""
           sizes="(max-width: 520px) calc(50vw - 16px), (max-width: 860px) calc(33vw - 18px), 180px"
@@ -268,15 +268,18 @@ function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGen
         <X size={24} weight="light" aria-hidden="true" />
       </button>
 
-      <SpinHero
-        turnaround={shown ? shown.outfit.turnaround : item.turnaround}
+      <SpinViewer
+        turnaround={item.turnaround}
+        look={shown?.outfit.turnaround}
         label={`${draft.name || type} 360 view${shown ? `, in ${shown.outfit.name}` : ""}`}
+        placeholder={shown ? <OutfitFlatLay pieces={shown.pieces} /> : <Thumbnail src={item.thumbnail || item.image} priority />}
+        onGenerate={() => { setLookId(null); return onGenerateTurnaround(item.id); }}
+        onCopyLink={() => onCopyLink(item.id)}
+        canEdit={canEdit}
       />
 
-      <TurnaroundPanel turnaround={item.turnaround} onGenerate={() => { setLookId(null); return onGenerateTurnaround(item.id); }} onCopyLink={() => onCopyLink(item.id)} canEdit={canEdit} />
-
       <PieceLooks
-        own={item.turnaround}
+        item={item}
         looks={looks}
         shown={shown}
         wornWith={wornWith}
@@ -287,7 +290,7 @@ function ItemViewer({ item, outfits, itemsById, onClose, onSave, onDelete, onGen
 
       <div className="viewer-details">
         <div className="item-summary">
-          <OptimizedImage src={item.thumbnail || item.image} alt="" sizes="80px" breakpoints={[80, 160, 240]} priority />
+          <Thumbnail src={item.thumbnail || item.image} alt="" sizes="80px" breakpoints={[80, 160, 240]} priority />
           {canEdit ? <ItemEditor id={item.id} draft={draft} setDraft={setDraft} /> : (
             <div>
               <h2>{item.name || type}</h2>
@@ -353,6 +356,35 @@ function useTurnaroundPolling(url, records, setRecords) {
   }, [processing, url, setRecords]);
 }
 
+// Keep the initial block over the mounted grid until the first screen can paint.
+// A stalled image falls back to its own placeholder without blocking the whole wardrobe.
+function useGalleryReveal(waiting, activeType, query) {
+  const galleryRef = useRef(null);
+  const [revealed, setRevealed] = useState(false);
+  useEffect(() => {
+    if (waiting || revealed) return;
+    const visible = [...galleryRef.current.querySelectorAll(".gallery-grid img")].filter((image) => {
+      const bounds = image.getBoundingClientRect();
+      return bounds.top < window.innerHeight && bounds.bottom > 0;
+    });
+    let cancelled = false;
+    const reveal = () => { if (!cancelled) setRevealed(true); };
+    const timeout = setTimeout(reveal, 2500);
+    // Once someone scrolls past the block, the individual placeholders take over.
+    window.addEventListener("scroll", reveal, { once: true });
+    Promise.allSettled(visible.map((image) => {
+      image.loading = "eager";
+      return image.decode();
+    })).then(reveal);
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+      window.removeEventListener("scroll", reveal);
+    };
+  }, [waiting, revealed, activeType, query]);
+  return { galleryRef, loadingGallery: waiting || !revealed };
+}
+
 export function App() {
   const [items, setItems] = useState([]);
   const [outfits, setOutfits] = useState([]);
@@ -408,6 +440,7 @@ export function App() {
   const categoryLabel = showingSale ? "For sale" : TYPE_MAP[activeType]?.label;
   // The outfits view needs both lists: an outfit shows its pieces.
   const waiting = loading || (showingOutfits && outfitsLoading);
+  const { galleryRef, loadingGallery } = useGalleryReveal(waiting, activeType, query);
   const selectedItem = items.find((item) => item.id === selectedId) || null;
   const selectedOutfit = outfits.find((outfit) => outfit.id === selectedOutfitId) || null;
   const itemsById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
@@ -593,9 +626,9 @@ export function App() {
           </div>
         </aside>
 
-        <div className="gallery-main">
+        <div className="gallery-main" ref={galleryRef}>
           {error && <p className="status error">{error}</p>}
-          {!error && waiting && (
+          {!error && loadingGallery && (
             <div className="gallery-skeleton" role="status" aria-label="Loading wardrobe" aria-busy="true" />
           )}
           {showingOutfits && !waiting && !(error && !outfits.length) && (

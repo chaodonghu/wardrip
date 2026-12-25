@@ -69,6 +69,21 @@ test("the gallery is public but private jobs, source photos and writes require a
   }
 });
 
+test("library thumbnails keep transparency and proportions without changing the original", async (t) => {
+  const { request, storage } = await fixture(t);
+  const original = await sharp({ create: { width: 600, height: 900, channels: 4, background: "#00000080" } }).png().toBuffer();
+  await storage.writeBytes("library/saved.png", original);
+  const preview = await request("/library/saved.png?v=42&thumbnail=1");
+  assert.equal(preview.headers.get("content-type"), "image/webp");
+  assert.match(preview.headers.get("cache-control"), /immutable/);
+  const { format, width, height, hasAlpha } = await sharp(Buffer.from(await preview.arrayBuffer())).metadata();
+  assert.deepEqual([format, width, height, hasAlpha], ["webp", 320, 480, true]);
+  const full = await request("/library/saved.png?v=42");
+  assert.equal(full.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await full.arrayBuffer()), original);
+  assert.equal((await request("/library/missing.png?thumbnail=1")).status, 404);
+});
+
 test("missing or invalid Google settings fail closed", async (t) => {
   for (const settings of [{ WARDROBE_OWNER_EMAIL: "" }, { GOOGLE_CLIENT_ID: "accidental-secret" }]) {
     const { request } = await fixture(t, settings);

@@ -1155,6 +1155,13 @@ export function createImportApi({ storage, setting, background, googleKeys }) {
     if (libraryAssetMatch && request.method === "GET") {
       const bytes = await storage.readBytes(`library/${libraryAssetMatch[1]}`);
       if (!bytes) return json(404, { error: "Not found" });
+      if (url.searchParams.get("thumbnail") === "1") {
+        const preview = await sharp(bytes)
+          .resize(480, 480, { fit: "inside", withoutEnlargement: true })
+          .webp({ quality: 88 })
+          .toBuffer();
+        return new Response(preview, { headers: { "Content-Type": "image/webp", "Cache-Control": "public, max-age=31536000, s-maxage=31536000, immutable" } });
+      }
       return new Response(bytes, { headers: { "Content-Type": "image/png", "Cache-Control": "public, max-age=31536000, immutable" } });
     }
     const assetMatch = url.pathname.match(/^\/api\/import\/assets\/([a-f0-9-]{36})\/([\w-][\w.-]*)$/i);
