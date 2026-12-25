@@ -63,10 +63,11 @@ export const outfitPrompt = (chromaKey, entries) => {
 };
 
 const jobKey = (id, name) => `jobs/${id}/${name}`;
-const turnaroundFiles = (itemId) => [
-  `${itemId}-turnaround.png`,
-  ...Array.from({ length: TURNAROUND_COLUMNS * TURNAROUND_ROWS }, (_, index) => `${itemId}-turn-${index + 1}.png`),
-];
+const frameFiles = (itemId) => Array.from(
+  { length: TURNAROUND_COLUMNS * TURNAROUND_ROWS }, (_, index) => `${itemId}-turn-${index + 1}.png`,
+);
+// Older spins also saved the combined sheet. Remove it when its piece or outfit is deleted.
+const turnaroundFiles = (itemId) => [...frameFiles(itemId), `${itemId}-turnaround.png`];
 const assetName = (url) => path.basename(new URL(url, "http://localhost").pathname);
 
 function json(status, value, cookies = []) {
@@ -505,7 +506,7 @@ export async function stabilizeTurnaround(frames) {
 }
 
 function turnaroundState(status, fields = {}) {
-  return { status, frames: [], sheet: null, error: null, updatedAt: new Date().toISOString(), ...fields };
+  return { status, frames: [], error: null, updatedAt: new Date().toISOString(), ...fields };
 }
 
 function stageState() {
@@ -971,18 +972,16 @@ export function createImportApi({ storage, setting, background, googleKeys }) {
           prompt: prompt(chromaKey),
         });
         const frames = await stabilizeTurnaround(await sliceTurnaround(sheet, chromaKey));
-        const names = turnaroundFiles(itemId);
-        const [sheetName, ...frameNames] = names;
-        await Promise.all([sheet, ...frames].map((bytes, index) => storage.writeBytes(`library/${names[index]}`, bytes, "image/png")));
+        const frameNames = frameFiles(itemId);
+        await Promise.all(frames.map((bytes, index) => storage.writeBytes(`library/${frameNames[index]}`, bytes, "image/png")));
         // The library route serves assets as immutable, so a regenerated frame needs a new URL.
         const version = `?v=${Date.now()}`;
         const record = await patchRecord(itemId, () => ({ turnaround: turnaroundState("ready", {
           frames: frameNames.map((name) => `${LIBRARY_ASSET_ROOT}/${name}${version}`),
-          sheet: `${LIBRARY_ASSET_ROOT}/${sheetName}${version}`,
           modelReference: model.key,
           ...(styledWith && { styledWith }),
         }) }));
-        if (!record) await Promise.all(names.map((name) => storage.remove(`library/${name}`)));
+        if (!record) await Promise.all(frameNames.map((name) => storage.remove(`library/${name}`)));
       } catch (error) {
         const blocked = error.code === MODERATION_BLOCKED;
         const message = blocked && isOutfitId(itemId) ? OUTFIT_BLOCKED : blocked && styled ? LOOK_BLOCKED : error.message;

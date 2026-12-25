@@ -95,7 +95,7 @@ Choose **None** and save to remove the tag and listing details from WarDrip. Cha
 
 ## Looks
 
-Each new spin starts as a sheet of eight views. WarDrip removes the background before separating the frames, then lines up the feet and leaves room above the hair and below the shoes. Existing spins keep their saved frames. **Regenerate** creates a new spin with the updated framing.
+Each new spin starts as a sheet of eight views. WarDrip removes the background before separating the frames, then lines up the feet and leaves room above the hair and below the shoes. It processes the sheet in memory and saves only the eight frames. Existing spins keep their saved frames. **Regenerate** creates a new spin with the updated framing.
 
 A single-piece spin fills out the look with a top, bottoms and shoes from your wardrobe. A jacket gets a top underneath. WarDrip can borrow combinations from your saved outfits and fills missing slots with neutral basics.
 

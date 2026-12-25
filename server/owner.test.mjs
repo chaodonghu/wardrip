@@ -451,6 +451,65 @@ test("a multi-angle import reads every image and drops unsourced model names", a
   assert.notEqual(inputs[0].image_url, inputs[1].image_url);
 });
 
+test("piece and outfit spins save only the eight ordered frames", async (t) => {
+  const tasks = [];
+  const { storage, request, login } = await fixture(t, { OPENAI_API_KEY: "test" }, (task) => tasks.push(task));
+  const cookie = cookiePair(await login());
+  const top = { id: "import-" + jobId, part: "upperbody", color: "#ff00ff" };
+  const bottom = { id: "import-17030336-d5d0-4977-bc81-ad6ef798aa95", part: "lowerbody", color: "#ff00ff" };
+  await storage.writeJson("library/library.json", [top, bottom]);
+  const input = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#404040" } }).png().toBuffer();
+  await storage.writeBytes("models/example.png", input);
+  for (const piece of [top, bottom]) await storage.writeBytes(`library/${piece.id}-garment.png`, input);
+  const sheet = await sharp({ create: { width: 384, height: 256, channels: 3, background: "#00ff00" } })
+    .composite(Array.from({ length: 8 }, (_, i) => ({
+      left: (i % 4) * 96 + 30, top: Math.floor(i / 4) * 128 + 10,
+      input: { create: { width: 36, height: 108, channels: 3, background: { r: 20 + i * 20, g: 50, b: 50 } } },
+    }))).png().toBuffer();
+  t.mock.method(globalThis, "fetch", async () => {
+    const event = { type: "response.output_item.done", item: { type: "image_generation_call", result: sheet.toString("base64") } };
+    return new Response(`data: ${JSON.stringify(event)}\n\n`, { headers: { "Content-Type": "text/event-stream" } });
+  });
+  const writes = t.mock.method(storage, "writeBytes");
+  for (const route of ["/wardrobe", "/outfits"]) {
+    const start = route === "/wardrobe"
+      ? await request(`/wardrobe/${top.id}/turnaround`, { method: "POST", cookie })
+      : await request("/outfits", { method: "POST", cookie, data: { pieces: { top: top.id, bottom: bottom.id } } });
+    assert.equal(start.ok, true);
+    const { id } = await start.json();
+    await tasks.shift();
+    const [{ turnaround }] = await (await request(route)).json();
+    assert.equal(turnaround.status, "ready", turnaround.error);
+    assert.equal(turnaround.frames.length, 8);
+    assert.equal("sheet" in turnaround, false);
+    assert.equal(writes.mock.callCount(), 8);
+    writes.mock.resetCalls();
+    for (const [i, frame] of turnaround.frames.entries()) {
+      const url = new URL(frame, origin);
+      assert.equal(url.pathname, `/api/import/library/${id}-turn-${i + 1}.png`);
+      assert.ok(url.searchParams.get("v"));
+      const response = await request(frame.slice("/api/import".length));
+      const pixel = await sharp(Buffer.from(await response.arrayBuffer()))
+        .extract({ left: 48, top: 64, width: 1, height: 1 }).raw().toBuffer();
+      assert.equal(pixel[0], 20 + i * 20);
+    }
+    assert.equal(await storage.exists(`library/${id}-turnaround.png`), false);
+  }
+});
+
+test("deleting a legacy piece still removes its combined sheet and the sheets of dependent outfits", async (t) => {
+  const { storage, request, login } = await fixture(t);
+  const id = "import-" + jobId;
+  const outfitId = "outfit-" + jobId;
+  const files = [id, outfitId].flatMap((key) => [`library/${key}-turnaround.png`, `library/${key}-turn-1.png`]);
+  for (const file of files) await storage.writeBytes(file, Buffer.from("legacy"));
+  await storage.writeJson("library/library.json", [{ id }]);
+  await storage.writeJson("library/outfits.json", [{ id: outfitId, pieces: { top: id } }]);
+  const response = await request("/wardrobe/" + id, { method: "DELETE", cookie: cookiePair(await login()) });
+  assert.equal(response.status, 200);
+  for (const file of files) assert.equal(await storage.exists(file), false);
+});
+
 test("a paused budget leaves existing spins and cutouts intact", async (t) => {
   const { storage, request, login } = await fixture(t, { WARDROBE_DAILY_LIMIT: "0" });
   const cookie = cookiePair(await login());

@@ -257,7 +257,7 @@ export function WardrobeImportFlow({ setup, onGarmentApproved }) {
         await api(`${API}/${job.id}/stages/garment/approve`, { method: "POST" });
         const garmentPath = `/api/import/library/import-${job.id}-garment.png`;
         // The server starts the 360 view on approval. Polling replaces this with the stored state.
-        const turnaround = { status: "processing", frames: [], sheet: null, error: null, updatedAt: new Date().toISOString() };
+        const turnaround = { status: "processing", frames: [], error: null, updatedAt: new Date().toISOString() };
         onGarmentApproved?.({ id: `import-${job.id}`, ...metadata, image: garmentPath, thumbnail: garmentPath, palette: [metadata.color, metadata.secondaryColor].filter(Boolean), importJobId: job.id, turnaround });
         dropJob(job.id);
       } else {
